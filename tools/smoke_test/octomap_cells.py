@@ -103,7 +103,7 @@ class SceneTopicReader:
 
     get() returns a PlanningScene holding that map and the robot state held when it arrived,
     and the context, once it is current: when a message carrying a map (or a clear) arrives
-    after the call, or when any scene message arrives more than SETTLE s after the call
+    after the call (messages already queued at the call are taken first and do not count), or when any scene message arrives more than SETTLE s after the call
     without one, which means the map did not change (the welded control has none at all).
     None if no scene message arrives within the timeout: move_group is not publishing.
     """
@@ -136,7 +136,16 @@ class SceneTopicReader:
             rclpy.spin_once(self.node, timeout_sec=0.05)
         return self.t_msg is not None
 
+    def _drain(self, rclpy, quiet=20, cap=1.0):
+        """Take every message already queued, so that one taken afterwards arrived afterwards
+        (a callback runs only when the node is spun, not when its message arrives)."""
+        end, n, seen = time.monotonic() + cap, 0, self.messages
+        while n < quiet and time.monotonic() < end:
+            rclpy.spin_once(self.node, timeout_sec=0.0)
+            n, seen = (0, self.messages) if self.messages != seen else (n + 1, seen)
+
     def get(self, rclpy, timeout=5.0):
+        self._drain(rclpy)
         t0 = time.monotonic()
         while time.monotonic() - t0 < timeout:
             rclpy.spin_once(self.node, timeout_sec=0.02)
@@ -151,6 +160,10 @@ class SceneTopicReader:
             scene.robot_state = self.state or scene.robot_state
             return scene, self.context(), None
         om, state, ctx, t = self.held
+        state = state if state is not None else self.state
+        if state is None and len(om.octomap.data):
+            raise RuntimeError(f'a map arrived on {SCENE_TOPIC} before any robot state: '
+                               'the base pose MoveIt held for it is unknown')
         scene.world.octomap = om
         if state is not None:
             scene.robot_state = state
