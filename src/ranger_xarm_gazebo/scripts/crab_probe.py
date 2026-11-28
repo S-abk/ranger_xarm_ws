@@ -69,7 +69,9 @@ def stop_4wis():
             found.append(int(pid))
     if not found:
         sys.exit(f'no 4WIS node on ROS domain {mine[0]}, gz partition "{mine[1]}": start the '
-                 'simulation first, with the same ROS_DOMAIN_ID and GZ_PARTITION as this probe')
+                 'simulation first, with the same ROS_DOMAIN_ID and GZ_PARTITION as this probe. '
+                 'If this probe already ran in this simulation, that run stopped its 4WIS node '
+                 'and did not restart it: restart the simulation before calling the probe again')
     if len(found) > 1:
         sys.exit(f'{len(found)} 4WIS nodes on ROS domain {mine[0]}, gz partition '
                  f'"{mine[1]}": refusing to choose; stop the extra simulation first')
