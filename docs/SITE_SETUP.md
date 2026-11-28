@@ -179,7 +179,8 @@ Measured on a working system, so treat large deviations as real:
 | Sensor mounting | `ros2 run tf2_ros tf2_echo base_footprint os_sensor` | resolves; z ≈ 1.47 m |
 | Kernel not dropping | `grep -A1 ^Udp: /proc/net/snmp` | `RcvbufErrors` **not increasing** between samples |
 
-**Not yet measured.** Neither camera has run on this robot. The values below
+**Not yet measured.** Both cameras started from the apt driver in a full
+bring-up on a robot (2026-11-28), but their rates were not read. The values below
 are what the launch configuration asks for (`depth_profile` default
 `640x480x15` in `d400_camera.launch.py`), not readings from a working system,
 so a deviation may mean the expectation is wrong rather than the hardware.

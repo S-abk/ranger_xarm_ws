@@ -53,6 +53,14 @@ rear a larger rest preload (20.4 mm against 12.3 mm), not by changing
 the stiffness. To settle: measure spring rate and preload per corner on
 the base. Not yet done.
 
+**Height and lean, measured 2026-11-28** (the same way, all on board): the
+top face of the chassis is 325 mm above the floor, against 330.0 mm in the
+description; it rests level front to rear; and it sits 5 mm lower on its
+left, the same after turning the robot round on the spot, so not the
+floor. The lean is in the suspension: the body sits 5 mm higher over the
+right-hand knuckles. The spring units have not been inspected. Calibration
+(`ground_z_nom`, any lean) is not changed.
+
 ## Open: `move_group` crashes in `getOctomapMsg` with the obstacle map on
 
 **Repo:** upstream MoveIt (2.12.4 from the distribution), seen through
@@ -80,8 +88,61 @@ a request for the whole scene while the map is updating can crash
 `move_group`. Upstream `main` (5399d29) and `jazzy` (daf89d3) still have
 it. To fix upstream, not here.
 
-Later: `octomap_cells.py` could read the map from the published scene
-topic instead of polling the service, which avoids the race in the check.
+**The check no longer provokes it.** Since 2026-11-28 the obstacle-map
+check reads the map from the scene `move_group` publishes on
+`/monitored_planning_scene` (that thread takes the read lock) and never
+calls `/get_planning_scene`.
+
+**It remains for every other client of the service.** RViz's planning
+display and MoveIt Servo's start-up both request the whole scene. On a
+robot with `moveit_ros_perception` installed the map builds whenever the 3D
+lidar runs beside `move_group`. A full bring-up on a robot (2026-11-28,
+about seven and a half minutes, 3D lidar on) did not crash; whether any
+client requested the whole scene during it is not recorded. The README's
+rule until it is fixed: do not run the 3D lidar together with a client
+that requests the whole scene; the simplest form is `enable_ouster:=false`
+for sessions with arm motion, which means no obstacle map.
+
+## Open: what the first full bring-up on a robot left (2026-11-28)
+
+**Repo:** this one, and the drivers named · **Seen:** the logs of
+`robot.launch.py` with arm, base, both lidars and both cameras, about seven
+and a half minutes, ended by Ctrl-C (this workspace at `ad0d807`).
+
+- **The RPLIDAR node logged `Can not start scan: 80008002` once** (a
+  timeout from the device). Whether it published scans afterwards, or at
+  all in the full bring-up, is not known. The robot's driver carries an
+  uncommitted change in its `stop_motor` service, the routine a recovery
+  would use (`patches/sllidar_ros2_stop_scan.patch`); why it was made is
+  not recorded. To settle: `ros2 topic hz` on its scan topic in a full
+  bring-up.
+- **Exits at shutdown, none during operation:** `move_group` and the
+  Ouster driver end with a segmentation fault; the base driver,
+  `cmd_vel_deadman.py` and `gripper_action_proxy.py` end with code 1.
+  The last two are this repository's own scripts: proposed, not made, a
+  clean exit on interrupt for both. The base driver's exit is the driver
+  repository's matter.
+- **Not done on a robot:** the items listed under "Fixed in simulation, to
+  confirm on the robot" below.
+
+## Measured on the real base: arcs and wheel odometry (2026-11-28)
+
+**Repo:** the base driver (arc curvature); this one records the figures.
+From the base driver's hardware recordings (both spin directions, arcs,
+sideways):
+
+- **Arcs** come out at 73-77 % of the commanded yaw rate: 88-92 % of the
+  commanded speed and 83-84 % of the commanded curvature. The simulated
+  controller's imitation of the vendor's steering mode gives 80 % (flat
+  arc, "Measured: before and after the mass correction"). The curvature
+  is the driver repository's matter; nothing changes here.
+- **Wheel odometry** follows each single move in position and heading
+  to within about a degree. Each spin leaves up to about half a degree it
+  does not see; driving sideways the base really yaws 1.2-2.5 degrees per
+  metre, which a wheel model cannot see either. Heading over several moves
+  must come from a gyroscope; the filter (`ekf_odom_imu`) has not been run
+  on a robot. Hence the README's advice to plan in `base_footprint` on the
+  real robot.
 
 ## Measured: before and after the mass correction
 
@@ -227,7 +288,7 @@ payload varies enough to matter.
 - **What it judges.** It checks the map at rest only, 2 s after the base stops, because arm motion is planned and executed only with the base at rest. While the base moves the map was not shown to be right: the worst count per run of stray cells off the obstacle ranged from 18 to 136 over six runs, all with `planning_frame:=odom`, far ground returns included. They are reported, not judged.
 - **Open, cause not established (1).** Ground returns 3 m or more away recorded 0.105–0.135 m high, piling up at rest (up to 117 cells). Not pitch: the measured pitch and roll explain 3–16 % of them.
 - **Open, cause not established (2).** While the base moved, stray cells other than those ground returns appeared in 5 of 16 legs and exceeded 50 in 2 (53 and 58); at rest they were 0 in every leg. Measured with `planning_frame:=odom`, in the last four of those six runs, four legs each: only those four recorded the far ground returns separately while driving. The 53 were a displaced copy of the obstacle (0.15–0.2 m off) in one snapshot, gone by the next; the others were not examined.
-- The first combined bring-up on the robot has not been run yet.
+- **On a robot, 2026-11-28** (this workspace at `ad0d807`): `robot.launch.py planning_frame:=base_footprint` with arm, base, both lidars and both cameras gave one frame tree rooted at `odom` (`odom -> base_footprint` at 50 Hz, then `base_link`), the description served with no `world` link, and a lookup from `world` failing because the frame does not exist; `tools/frames/check_frames.py` passed there. Nothing was planned, executed or driven. Still not done on a robot: any MoveIt motion with the base running, looking at the obstacle map, the map's rebuild time after a clear, the filter (`ekf_odom_imu`), anything with `planning_frame:=odom`.
 
 This is not the fault in the next entry. That one had `base_footprint` under `base_link`. Both show the same silence: tf2 replaces a parent without a warning.
 
