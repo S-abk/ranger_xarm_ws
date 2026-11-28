@@ -14,9 +14,9 @@
 # The other run-time packages of the hardware launch files come from apt
 # through rosdep (ouster_ros, realsense2_camera, robot_localization).
 #
-# PROVISIONAL: every pin below. They are the commits this workspace was
-# built against, not yet confirmed against the robot's own driver
-# workspaces. The base driver pin will move when its pending branch merges.
+# Every pin below is what a robot's driver workspace ran in a bring-up and
+# hardware tests on 2026-11-28 (each pin says how). sllidar_ros2 also needs
+# patches/sllidar_ros2_stop_scan.patch applied after the import (README).
 repositories:
   # ranger_base and ranger_msgs: the Ranger CAN driver. A fork, because the
   # vendor's jazzy branch does not support the Ranger Mini V3. Also builds
@@ -26,14 +26,19 @@ repositories:
   ranger_ros2:
     type: git
     url: https://github.com/S-abk/ranger_ros2.git
-    version: bf6d1d6767a2b81517c59e8978d3c9201811742d  # PROVISIONAL: branch jazzy; moves when the pending driver branch merges
+    # Branch jazzy, with the motion and odometry fix. The robot ran 61d9396
+    # in the fix's hardware tests (passed 2026-11-28); this commit adds only
+    # test data and a test comment, the driver source is identical.
+    version: 872831a7e56dcc1e67a132bafd83376d813a69b7
   # ugv_sdk: the vendor's CAN SDK that ranger_base builds on.
   ugv_sdk:
     type: git
     url: https://github.com/agilexrobotics/ugv_sdk.git
-    version: f2704eacdc90357078cd93ec60aae08bb4baab35  # PROVISIONAL: the commit on the robot's computer is not confirmed
+    version: f2704eacdc90357078cd93ec60aae08bb4baab35  # the commit the robot ran, 2026-11-28
   # sllidar_ros2: the RPLIDAR A1 driver.
   sllidar_ros2:
     type: git
     url: https://github.com/Slamtec/sllidar_ros2.git
-    version: 34300099fadfc772965962dec837bf436706188f  # PROVISIONAL: the commit on the robot's computer is not known
+    # The commit the robot ran, 2026-11-28, plus one uncommitted change it
+    # runs with: patches/sllidar_ros2_stop_scan.patch.
+    version: 34300099fadfc772965962dec837bf436706188f

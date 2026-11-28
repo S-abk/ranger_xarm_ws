@@ -154,6 +154,12 @@ step S7 "what moveit_ros_perception adds" pass \
 # --- Hardware: (a) a driver workspace, then (b) one workspace ---------------
 if [ "$DRIVERS" = 1 ]; then
   run_block H1 hardware pass
+  # The driver tree that was built carries exactly the patch the README applies.
+  patched() {  # patched ID DRIVER_WS THIS_WS
+    step "$1" "sllidar_ros2 in $2 carries exactly patches/sllidar_ros2_stop_scan.patch" pass \
+      "diff <(git -C $2/src/sllidar_ros2 diff) <(sed -n '/^diff --git/,\$p' $3/patches/sllidar_ros2_stop_scan.patch)"
+  }
+  patched H1p /root/ranger_drivers_ws /root/ranger_xarm_ws
   awk '/=== \[H1\]/,/rc=/' "$OUT/walkthrough.log" | grep -A40 'deps.py check hardware' \
     > "$OUT/check_hardware_with_drivers.txt"
   dpkg-query -W -f='${Package}\t${Version}\n' | sort > "$OUT/dpkg_hardware.tsv"
@@ -161,5 +167,6 @@ if [ "$DRIVERS" = 1 ]; then
   mkdir -p /root/b
   run_block H2 sim pass /root/b
   run_block H3 hardware_single pass /root/b
+  patched H3p /root/b/ranger_xarm_ws /root/b/ranger_xarm_ws
 fi
 echo "done" >> "$OUT/walkthrough.log"

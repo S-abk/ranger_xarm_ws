@@ -282,9 +282,19 @@ are a separate step from the quick start:
 | `moveit_ros_perception` | MoveIt's octomap from the Ouster (`real_execution.launch.py`) | apt through rosdep |
 | `kiss_icp` | lidar odometry (`lidar_odometry:=true`) | source, `ranger_xarm.repos` (already fetched) |
 
-The pins in `ranger_xarm_hardware.repos` are provisional: they are the
-commits this workspace was built against, not yet confirmed against a
-robot's own driver workspaces.
+The pins in `ranger_xarm_hardware.repos` are the driver commits a robot
+ran on 2026-11-28 (the base driver: the merged commit of the fix that
+passed its hardware tests that day, with the same driver source; see the
+file's comments).
+
+The RPLIDAR driver on that robot carries one change that is not committed
+upstream, kept here as
+[`patches/sllidar_ros2_stop_scan.patch`](patches/sllidar_ros2_stop_scan.patch):
+its `stop_motor` service also stops scanning before it stops the motor,
+and logs a warning. Why it was made is not recorded. The install blocks
+below apply it; after any later `vcs import` or pull over
+`src/sllidar_ros2`, apply it again (`git -C src/sllidar_ros2 diff` shows
+whether it is there).
 
 Install them **one** of two ways, never both on the same machine; with
 both, two copies of a driver are on the path and whichever comes first
@@ -298,6 +308,7 @@ robot's computer does):
 source /opt/ros/jazzy/setup.bash
 mkdir -p ~/ranger_drivers_ws/src && cd ~/ranger_drivers_ws
 vcs import --recursive src < ~/ranger_xarm_ws/ranger_xarm_hardware.repos
+git -C src/sllidar_ros2 apply ~/ranger_xarm_ws/patches/sllidar_ros2_stop_scan.patch
 rosdep install -y --ignore-src --from-paths src --skip-keys "catkin ament_python"
 colcon build
 source install/setup.bash          # in every shell, before this workspace's
@@ -317,6 +328,7 @@ workspace:
 source /opt/ros/jazzy/setup.bash
 cd ~/ranger_xarm_ws
 vcs import --recursive src < ranger_xarm_hardware.repos
+git -C src/sllidar_ros2 apply "$PWD/patches/sllidar_ros2_stop_scan.patch"
 rosdep install -y --ignore-src --from-paths src --skip-keys "catkin ament_python"
 colcon build
 source install/setup.bash
