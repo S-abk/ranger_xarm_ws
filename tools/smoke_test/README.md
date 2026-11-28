@@ -85,6 +85,8 @@ tools/smoke_test/obstacle_map.sh          # mobile and welded; or: obstacle_map.
 3. The base drives closed-loop on `/odom`: 1 m back, back to the start, 0.8 m left, back again.
 4. While moving, the planning scene is stored every 0.5 s and decoded after the base stops.
 
+The map is read from the scene `move_group` publishes on `/monitored_planning_scene`, never through the `/get_planning_scene` service: in MoveIt 2.12.4 that service reads the map without the map's lock, and polling it while the map updates can crash `move_group` (`docs/TODO.md`). A reading taken at rest uses a map that arrived after the call.
+
 **Tolerances** (`obstacle_probe.py`). They were fixed from the measurements that chose this design and are not loosened to make a run pass.
 
 | | after each leg | tolerance |

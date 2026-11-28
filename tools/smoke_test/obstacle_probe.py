@@ -8,7 +8,8 @@ Sequence (sim time): preconditions; an arm goal J* swung to the robot's right (T
 0.6 m out, clear of the arm's start pose and the lidar's shadow) planned with no obstacle;
 a static 0.20 m box placed on J*'s TCP; then four closed-loop legs on /odom -- 1 m back,
 back to the placement pose, 0.8 m left, back again -- with the planning scene stored every
-0.5 s while moving and decoded after stopping.
+0.5 s while moving and decoded after stopping. The map is read from the scene move_group
+publishes, never from /get_planning_scene, whose polling can crash move_group (octomap_cells).
 
 Tolerances (fixed from the measurements that chose this design; never loosened):
   T1 stays put   at rest after each leg, the box cells' centroid (cells within the box
@@ -84,7 +85,7 @@ node.create_subscription(JointState, '/joint_states', keep('js'), 20)
 node.create_subscription(PointCloud2, '/ouster/points', keep('cloud'), qos_profile_sensor_data)
 tfbuf = Buffer(cache_time=Duration(seconds=30))
 TransformListener(tfbuf, node)
-reader = oc.SceneReader(node)
+reader = oc.SceneTopicReader(node, context=lambda: {'odom': last.get('odom'), 'truth': last.get('truth')})
 fk_cli = node.create_client(GetPositionFK, '/compute_fk')
 val_cli = node.create_client(GetStateValidity, '/check_state_validity')
 plan_cli = node.create_client(GetMotionPlan, '/plan_kinematic_path')
@@ -240,7 +241,12 @@ st = {}
 
 
 def snapshot():
-    return {'scene': reader.get(rclpy), 'odom': last.get('odom'), 'truth': last.get('truth')}
+    """The map move_group holds, with the odometry at the moment it arrived (see octomap_cells)."""
+    got = reader.get(rclpy)
+    if got is None:
+        return {'scene': None, 'odom': last.get('odom'), 'truth': last.get('truth'), 'map_age_s': None}
+    scene, ctx, age = got
+    return {'scene': scene, 'odom': ctx['odom'], 'truth': ctx['truth'], 'map_age_s': age}
 
 
 def measure(snap):
@@ -249,7 +255,8 @@ def measure(snap):
     ox, oy, oyaw = planar_of(snap['odom'])
     tx, ty, tyaw = planar_of(snap['truth'])
     in_odom = oc.apply(oc.planar(ox, oy, oyaw), rel) if len(rel) else rel
-    res = {'map_frame': frame, 'cells': int(len(rel)), 'base_odom': [round(ox, 4), round(oy, 4)]}
+    res = {'map_frame': frame, 'cells': int(len(rel)), 'base_odom': [round(ox, 4), round(oy, 4)],
+           'map_age_s': snap['map_age_s']}
     a_o, a_t = st['p0_odom'], st['p0_true']
     po = oc.apply(oc.inv(oc.planar(*a_o)), np.array([[ox, oy, 0]]))[0]
     pt = oc.apply(oc.inv(oc.planar(*a_t)), np.array([[tx, ty, 0]]))[0]
@@ -348,9 +355,11 @@ def evaluate(legs, first):
 driver = None
 verdict = 'error'
 try:
-    for cli in (reader.cli, fk_cli, val_cli, plan_cli):
+    for cli in (fk_cli, val_cli, plan_cli):
         if not cli.wait_for_service(timeout_sec=120):
             raise RuntimeError(f'{cli.srv_name} missing')
+    if not reader.wait_first(rclpy, timeout=120):
+        raise RuntimeError(f'nothing published on {oc.SCENE_TOPIC}')
     w0, s0 = time.time(), None
     while s0 is None and time.time() - w0 < 30:
         rclpy.spin_once(node, timeout_sec=0.05)
