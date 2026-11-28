@@ -14,8 +14,9 @@
 # The other run-time packages of the hardware launch files come from apt
 # through rosdep (ouster_ros, realsense2_camera, robot_localization).
 #
-# Every pin below is what a robot's driver workspace ran in a bring-up and
-# hardware tests on 2026-11-28 (each pin says how). sllidar_ros2 also needs
+# Every pin below was confirmed against a robot on 2026-11-28; each says
+# how (for ranger_ros2: the merged commit whose driver source equals the
+# commit the robot ran). sllidar_ros2 also needs
 # patches/sllidar_ros2_stop_scan.patch applied after the import (README).
 repositories:
   # ranger_base and ranger_msgs: the Ranger CAN driver. A fork, because the

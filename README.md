@@ -349,7 +349,7 @@ starts nothing.
 sources every workspace that was sourced when it was built. A workspace
 built in a terminal where older workspaces were sourced brings them back in
 every terminal that sources it, and an old copy of a package can then win
-over the current one. On one robot this had `robot.launch.py` running old
+over the current one. On one robot (found 2026-11-28) this had `robot.launch.py` running old
 code from a stale copy of `ranger_xarm_sensors`, and a camera driver coming
 from an old source build instead of apt. `tools/deps/deps.py check hardware`
 shows which workspace each package comes from. To recover: in a clean

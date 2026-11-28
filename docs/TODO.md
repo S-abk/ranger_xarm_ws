@@ -53,7 +53,7 @@ rear a larger rest preload (20.4 mm against 12.3 mm), not by changing
 the stiffness. To settle: measure spring rate and preload per corner on
 the base. Not yet done.
 
-**Height and lean, measured 2026-11-28** (the same way, all on board): the
+**Height and lean, measured 2026-11-28** (the loaded robot): the
 top face of the chassis is 325 mm above the floor, against 330.0 mm in the
 description; it rests level front to rear; and it sits 5 mm lower on its
 left, the same after turning the robot round on the spot, so not the
@@ -88,7 +88,7 @@ a request for the whole scene while the map is updating can crash
 `move_group`. Upstream `main` (5399d29) and `jazzy` (daf89d3) still have
 it. To fix upstream, not here.
 
-**The check no longer provokes it.** Since 2026-11-28 the obstacle-map
+**The check no longer calls the service.** Since 2026-11-28 the obstacle-map
 check reads the map from the scene `move_group` publishes on
 `/monitored_planning_scene` (that thread takes the read lock) and never
 calls `/get_planning_scene`.
