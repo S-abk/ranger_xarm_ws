@@ -91,7 +91,16 @@ it. To fix upstream, not here.
 **The check no longer calls the service.** Since 2026-11-28 the obstacle-map
 check reads the map from the scene `move_group` publishes on
 `/monitored_planning_scene` (that thread takes the read lock) and never
-calls `/get_planning_scene`.
+calls `/get_planning_scene`. In simulation on 2026-11-28, six runs of the
+check as it was gave one crash during operation, in the service callback
+in `getOctomapMsg`; six runs of the changed check gave none, each passing
+with the welded control failing as it must. Six clean runs would also
+come by chance about one time in twenty at the earlier rate, so the
+reason to expect no more of these crashes from the check is that it no
+longer makes the request. The exit -11 at shutdown is unchanged: it came
+in most runs of both sets, each time in the destructors as `move_group`
+shuts down (`MoveItCpp` down to `rclcpp::CallbackGroup`), never in
+`getOctomapMsg`.
 
 **It remains for every other client of the service.** RViz's planning
 display and MoveIt Servo's start-up both request the whole scene. On a
