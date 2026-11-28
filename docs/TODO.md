@@ -136,6 +136,35 @@ and a half minutes, ended by Ctrl-C (this workspace at `ad0d807`).
 - **Not done on a robot:** the items listed under "Fixed in simulation, to
   confirm on the robot" below.
 
+## Open: the obstacle map held cells on the arm itself (seen once)
+
+**Repo:** this one · **Seen:** once, in simulation on 2026-11-28, in one of
+the obstacle-map check's runs (mobile variant, before the box was placed).
+
+The check's first plan to J*, with no box present, failed: the start state
+was in contact with the map, which held cells on the arm's own links 2
+to 4 (`<octomap>` against `xarm_link2`, `xarm_link3`, `xarm_link4`). The
+second attempt planned, and the run passed. In the other 24 variant runs
+that day, the first attempt planned each time. Not explained: MoveIt's
+point-cloud updater is meant to filter the robot's own links out of the
+map. It matters for any later use of the map with arm motion, since a
+map holding the arm makes the start state invalid and planning fails
+until those cells clear.
+
+## Open: the simulated description changes text on every start
+
+**Repo:** this one · **Found by:** the teleop stack, whose model fingerprint
+therefore cannot show "same model" across starts. Not fixed here: changing
+it changes a launch file.
+
+`sim.launch.py` builds the controller parameters with
+`generate_ros2_control_params_temp_file` (from `uf_ros_lib`), which writes
+them to a new temporary file on each start, and passes that file's path into
+the description as `xarm_ros2_control_params`. The path, and with it the
+description's text and any hash of it, differs on every start even when
+nothing else does. The Isaac launch builds the same temporary file but does
+not pass it into the description.
+
 ## Measured on the real base: arcs and wheel odometry (2026-11-28)
 
 **Repo:** the base driver (arc curvature); this one records the figures.
