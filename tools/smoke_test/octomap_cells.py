@@ -103,8 +103,12 @@ class SceneTopicReader:
 
     get() returns a PlanningScene holding that map and the robot state held when it arrived,
     and the context, once it is current: when a message carrying a map (or a clear) arrives
-    after the call (messages already queued at the call are taken first and do not count), or when any scene message arrives more than SETTLE s after the call
-    without one, which means the map did not change (the welded control has none at all).
+    after the call (messages already queued at the call are taken first and do not count),
+    or when any scene message arrives more than SETTLE s after the call without one, which
+    means the map did not change (the welded control has none at all).
+    A map that arrived before any robot state is paired with the last robot state received
+    since, which is right only if the base has not moved in between. A map with no robot
+    state received at all is an error: the base pose MoveIt held for it is unknown.
     None if no scene message arrives within the timeout: move_group is not publishing.
     """
     SETTLE = 0.5      # two publishing periods at move_group's default 4 Hz

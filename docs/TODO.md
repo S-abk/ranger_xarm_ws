@@ -95,12 +95,14 @@ calls `/get_planning_scene`. In simulation on 2026-11-28, six runs of the
 check as it was gave one crash during operation, in the service callback
 in `getOctomapMsg`; six runs of the changed check gave none, each passing
 with the welded control failing as it must. Six clean runs would also
-come by chance about one time in twenty at the earlier rate, so the
-reason to expect no more of these crashes from the check is that it no
-longer makes the request. The exit -11 at shutdown is unchanged: it came
-in most runs of both sets, each time in the destructors as `move_group`
-shuts down (`MoveItCpp` down to `rclcpp::CallbackGroup`), never in
-`getOctomapMsg`.
+come by chance about one time in twenty at the earlier rate (2 in 5),
+and about one time in three at that day's (1 in 6), so the reason to
+expect no more of these crashes from the check is that it no longer
+makes the request. The segmentation fault at shutdown is unchanged: it
+came in most runs of both sets, and every complete stack trace of it
+runs through the destructors as `move_group` shuts down (`MoveItCpp`
+down to `rclcpp::CallbackGroup`), never through `getOctomapMsg`; two
+traces were cut off when the launch was stopped.
 
 **It remains for every other client of the service.** RViz's planning
 display and MoveIt Servo's start-up both request the whole scene. On a

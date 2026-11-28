@@ -7,9 +7,10 @@ driven (sim.launch.py drive_base:=true sensors:=true) and move_group with the li
 Sequence (sim time): preconditions; an arm goal J* swung to the robot's right (TCP about
 0.6 m out, clear of the arm's start pose and the lidar's shadow) planned with no obstacle;
 a static 0.20 m box placed on J*'s TCP; then four closed-loop legs on /odom -- 1 m back,
-back to the placement pose, 0.8 m left, back again -- with the planning scene stored every
-0.5 s while moving and decoded after stopping. The map is read from the scene move_group
-publishes, never from /get_planning_scene, whose polling can crash move_group (octomap_cells).
+back to the placement pose, 0.8 m left, back again -- with the planning scene stored at most
+every 0.5 s while moving (each reading waits for the next map) and decoded after stopping.
+The map is read from the scene move_group publishes, never from /get_planning_scene, whose
+polling can crash move_group (octomap_cells).
 
 Tolerances (fixed from the measurements that chose this design; never loosened):
   T1 stays put   at rest after each leg, the box cells' centroid (cells within the box
