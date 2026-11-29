@@ -282,9 +282,19 @@ are a separate step from the quick start:
 | `moveit_ros_perception` | MoveIt's octomap from the Ouster (`real_execution.launch.py`) | apt through rosdep |
 | `kiss_icp` | lidar odometry (`lidar_odometry:=true`) | source, `ranger_xarm.repos` (already fetched) |
 
-The pins in `ranger_xarm_hardware.repos` are provisional: they are the
-commits this workspace was built against, not yet confirmed against a
-robot's own driver workspaces.
+The pins in `ranger_xarm_hardware.repos` are the driver commits a robot
+ran on 2026-11-28 (the base driver: the merged commit of the fix that
+passed its hardware tests that day, with the same driver source; see the
+file's comments).
+
+The RPLIDAR driver on that robot carries one change that is not committed
+upstream, kept here as
+[`patches/sllidar_ros2_stop_scan.patch`](patches/sllidar_ros2_stop_scan.patch):
+its `stop_motor` service also stops scanning before it stops the motor,
+and logs a warning. Why it was made is not recorded. The install blocks
+below apply it; after any later `vcs import` or pull over
+`src/sllidar_ros2`, apply it again (`git -C src/sllidar_ros2 diff` shows
+whether it is there).
 
 Install them **one** of two ways, never both on the same machine; with
 both, two copies of a driver are on the path and whichever comes first
@@ -298,6 +308,7 @@ robot's computer does):
 source /opt/ros/jazzy/setup.bash
 mkdir -p ~/ranger_drivers_ws/src && cd ~/ranger_drivers_ws
 vcs import --recursive src < ~/ranger_xarm_ws/ranger_xarm_hardware.repos
+git -C src/sllidar_ros2 apply ~/ranger_xarm_ws/patches/sllidar_ros2_stop_scan.patch
 rosdep install -y --ignore-src --from-paths src --skip-keys "catkin ament_python"
 colcon build
 source install/setup.bash          # in every shell, before this workspace's
@@ -317,6 +328,7 @@ workspace:
 source /opt/ros/jazzy/setup.bash
 cd ~/ranger_xarm_ws
 vcs import --recursive src < ranger_xarm_hardware.repos
+git -C src/sllidar_ros2 apply "$PWD/patches/sllidar_ros2_stop_scan.patch"
 rosdep install -y --ignore-src --from-paths src --skip-keys "catkin ament_python"
 colcon build
 source install/setup.bash
@@ -332,6 +344,51 @@ file or plugin the hardware launch files need that is missing, with what
 needs it, and which workspace each driver was found in. Run it before the
 first launch on a new machine and after changing the workspace chain. It
 starts nothing.
+
+**Stale workspaces on the path.** A workspace's `install/setup.bash` also
+sources every workspace that was sourced when it was built. A workspace
+built in a terminal where older workspaces were sourced brings them back in
+every terminal that sources it, and an old copy of a package can then win
+over the current one. On one robot (found 2026-11-28) this had `robot.launch.py` running old
+code from a stale copy of `ranger_xarm_sensors`, and a camera driver coming
+from an old source build instead of apt. `tools/deps/deps.py check hardware`
+shows which workspace each package comes from. To recover: in a clean
+terminal, source `/opt/ros/jazzy/setup.bash` and then each workspace's
+`install/local_setup.bash` in order (drivers first, this one last), and
+rebuild the affected workspaces from nothing, each with only its intended
+underlays sourced.
+
+### Confirmed on a robot (2026-11-28)
+
+A robot ran this workspace at `ad0d807` (before the description's masses
+changed), with these drivers and the patch above (the base driver at
+`61d9396`, whose driver source the pinned commit repeats):
+
+- `tools/deps/deps.py check hardware` reported nothing missing;
+  `tools/frames/check_frames.py` passed.
+- `robot.launch.py planning_frame:=base_footprint` with the arm, the base,
+  both lidars and both cameras gave one frame tree rooted at `odom`
+  (`odom -> base_footprint` at 50 Hz, then `base_link`). The description
+  was served with no `world` link, and a lookup from `world` failed because
+  the frame does not exist. Nothing was planned, executed or driven.
+- From apt on that computer: `ouster_ros` 0.14.1 (held at that version),
+  `realsense2_camera` 4.59.1 (both cameras started from it),
+  `moveit_ros_perception` 2.12.4, `robot_localization` 3.8.4.
+- In about seven and a half minutes no process died, `move_group`
+  included, with the 3D lidar on. The RPLIDAR node logged
+  `Can not start scan: 80008002` once (a timeout from the device); whether
+  it scanned afterwards is not known. At shutdown (Ctrl-C), `move_group` and
+  the Ouster driver exit with a segmentation fault, and the base driver,
+  `cmd_vel_deadman.py` and `gripper_action_proxy.py` with code 1
+  (`docs/TODO.md`).
+- Expected warnings that need no action: the gripper proxy's assumed
+  initial state, the trusted-volume filter starting disabled, the Ouster's
+  ports assigned at random, and each camera's "re-enable the stream" lines.
+
+**Not done on a robot yet:** whether the RPLIDAR publishes scans in the
+full bring-up; any MoveIt motion with the base running; looking at the
+obstacle map; the map's rebuild time after a clear; the gyro-fused filter
+(`ekf_odom_imu`); anything with `planning_frame:=odom`.
 
 ### Launching
 
@@ -393,7 +450,7 @@ set of options to pick from:
 - Ground returns 3 m or more from the base were recorded 0.105–0.135 m high, and piled up at rest (up to 117 cells). It is not the chassis pitching: the measured pitch and roll explain only 3–16 % of them.
 - While the base moved, stray cells other than those ground returns appeared in 5 of 16 legs, and exceeded 50 in 2 of them (53 and 58); at rest they were 0 in every leg. These were measured with `planning_frame:=odom`, in the last four of the six runs above, four legs each. Only those four runs recorded the far ground returns separately while driving, so the first two cannot be counted here. The 53 were a displaced copy of the obstacle in one snapshot, 0.15–0.2 m from where it was relative to the robot, gone by the next; the 58 and the others were not examined.
 
-**Known upstream fault:** with the obstacle map on, `move_group` can crash (segmentation fault in `PlanningScene::getOctomapMsg`) when the whole planning scene is requested while the map is updating; from MoveIt's source, its scene service reads the map without the map's lock (not confirmed with a debugger; `docs/TODO.md`).
+**Known upstream fault:** with the obstacle map on, `move_group` can crash (segmentation fault in `PlanningScene::getOctomapMsg`) when the whole planning scene is requested through `/get_planning_scene` while the map is updating; from MoveIt's source (2.12.4), that service reads the map without the map's lock (not confirmed with a debugger; `docs/TODO.md`). The obstacle-map check no longer calls the service: it reads the scene `move_group` publishes, which takes the lock. The fault remains for every other client of the service, among them RViz's planning display and MoveIt Servo at start-up. The map builds whenever the 3D lidar runs beside `move_group` with `moveit_ros_perception` installed. **Until the fault is fixed upstream, or a MoveIt with a fix is used, do not run the 3D lidar together with a client that requests the whole scene.** The simplest form is `enable_ouster:=false` on `robot.launch.py` for every session with arm motion; that means no obstacle map at all, so MoveIt then plans with no knowledge of obstacles.
 
 **Which planning frame to use** (`planning_frame` on `robot.launch.py`, `real_execution.launch.py` and the simulators' `moveit.launch.py`; it only matters while the base is running).
 
@@ -406,7 +463,9 @@ Either way, the arm plans and moves only with the base at rest (above). With the
 
 At rest, in simulation, `planning_frame:=base_footprint` missed the check's first at-rest tolerance in one of its two runs: it placed the obstacle 0.0335 m from where it was first mapped, against 0.031 m, at the first stop. In the other run it stayed within 0.030 m. MoveIt refused the obstacle in both runs.
 
-**On the real robot, use `planning_frame:=base_footprint` until the base driver's odometry fix has passed its hardware tests.** The wheel odometry has a known heading fault at sideways stops. A heading jump corrupts the `odom` map silently (next paragraph); the `base_footprint` map does not depend on odometry.
+**On the real robot, use `planning_frame:=base_footprint`.** The base driver's motion and odometry fix passed its hardware tests on 2026-11-28, but wheel odometry alone does not hold heading over several moves (below), and the gyro-fused filter (`ekf_odom_imu`) has not been run on a robot. A heading error corrupts the `odom` map silently (next paragraph); the `base_footprint` map does not depend on odometry. `planning_frame:=odom` has not been tried on a robot.
+
+**What the base's wheel odometry is good for** (the driver's hardware recordings, 2026-11-28: both spin directions, arcs, sideways). Position and heading follow each single move to within about a degree. Each spin leaves up to about half a degree of turn that odometry does not see, and driving sideways the base really yaws 1.2 to 2.5 degrees per metre, which no wheel model can see. Heading over several moves must come from a gyroscope.
 
 **MoveIt does not watch odometry for you** (`planning_frame:=odom`). These were measured in a simulation of each fault:
 - A jump in odometry, such as a heading step, leaves stale copies of what was seen before it. Anything seen only before the jump is misplaced by the jump: 10 degrees moves an obstacle 1.3 m away by 0.25 m.

@@ -83,7 +83,9 @@ tools/smoke_test/obstacle_map.sh          # mobile and welded; or: obstacle_map.
 1. Before any obstacle: an arm goal J* to the robot's right (tool point about 0.6 m out) must plan.
 2. A 0.20 m box is placed on J*'s tool point.
 3. The base drives closed-loop on `/odom`: 1 m back, back to the start, 0.8 m left, back again.
-4. While moving, the planning scene is stored every 0.5 s and decoded after the base stops.
+4. While moving, the planning scene is stored at most every 0.5 s (each reading waits for the next map) and decoded after the base stops.
+
+The map is read from the scene `move_group` publishes on `/monitored_planning_scene`, never through the `/get_planning_scene` service: in MoveIt 2.12.4 that service reads the map without the map's lock, and polling it while the map updates can crash `move_group` (`docs/TODO.md`). A reading waits for a map that arrives after the call; if none arrives within half a second while other scene messages do, the map did not change and the last one received is used.
 
 **Tolerances** (`obstacle_probe.py`). They were fixed from the measurements that chose this design and are not loosened to make a run pass.
 
