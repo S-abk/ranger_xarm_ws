@@ -15,7 +15,8 @@ tools/smoke_test/gazebo.sh          # or: gazebo.sh arm | gazebo.sh base
 
 `ranger_xarm_isaac` is needed even without Isaac: the `arm` scenario's MoveIt
 checks use its `moveit.launch.py`, and fail with "no move_group" without it.
-The README's quick start builds both.
+The README's quick start builds both. At the end the script stops the ROS
+daemon only if none was running on its domain when it started.
 
 | Scenario | Launch | Checks |
 | --- | --- | --- |
@@ -37,7 +38,9 @@ This generates the wheeled USD into the log directory, so the one in
 `base` checks plus the MoveIt ones.
 
 `ISAAC_ARGS` and `CONTROL_ARGS` (empty by default) are added to the
-`isaac_bringup.py` and `control.launch.py` command lines. On a machine shared
+`isaac_bringup.py` and `control.launch.py` command lines. The GPU settings
+among `ISAAC_ARGS` go to the USD converter too, which starts the simulator
+application as well; its log then shows its `told to use` line. On a machine shared
 with other people, run it on your own GPU and domain, with the contacts port
 taken from the domain (see "On a machine shared with other people" in
 `src/ranger_xarm_isaac/README.md`):

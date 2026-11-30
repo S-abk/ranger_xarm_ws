@@ -65,7 +65,7 @@ tunnel.
 
 ## On a machine shared with other people
 
-Started as above, the bring-up is not confined to anything: Isaac Sim uses
+Started as above, neither the converter nor the bring-up is confined to anything: Isaac Sim uses
 every GPU of the machine (unless told otherwise, SimulationApp turns
 multi-GPU on and puts physics on CUDA device 0), the stream takes its fixed
 ports, and the contacts go to UDP 47811. On a machine with several GPUs that
@@ -84,14 +84,23 @@ nvidia-smi --query-gpu=index,pci.bus_id,memory.used --format=csv   # pick a free
 export ROS_DOMAIN_ID=<a domain nobody else on the machine uses>
 export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 
+$ISAACSIM_PYTHON_EXE $P/lib/ranger_xarm_isaac/urdf_to_usd.py --gpu N --restrict-cuda \
+    --force --output $USD use_wheels:=true fix_base_to_world:=false wheels_command_interface:=velocity
 $ISAACSIM_PYTHON_EXE $P/lib/ranger_xarm_isaac/isaac_bringup.py --headless --usd $USD \
     --gpu N --restrict-cuda --contacts-port domain --real-time-factor 0.5
 ros2 launch ranger_xarm_isaac control.launch.py drive_base:=true contacts_port:=domain
 ```
 
+The USD converter starts the simulator application too, so it takes the same
+GPU settings as the bring-up (`--gpu`, `--restrict-cuda`, `--gpu-render`,
+`--gpu-physics`), before or after its `name:=value` arguments but not between
+them. The Isaac smoke test and the MoveIt test pass the GPU settings in
+`ISAAC_ARGS` on to their converter themselves.
+
 Given any of these settings, the bring-up prints one line, `told to use: ...`,
 with the GPU indices it passed, the CUDA variables it set, the domain, the
-ports and the pace.
+ports and the pace. The converter prints `urdf_to_usd told to use: ...` with
+the GPU part.
 
 **Memory.** Measured on one machine (a laptop, Isaac Sim 5.1, the Isaac smoke
 test with every sensor on): the processes of one stack together peaked at

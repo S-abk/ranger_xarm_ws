@@ -1,4 +1,4 @@
-"""The settings of isaac_bringup.py, and the logic behind them, without the simulator.
+"""The settings of isaac_bringup.py and urdf_to_usd.py, and the logic behind them, without the simulator.
 
 Nothing here imports Isaac Sim, ROS or anything outside the standard
 library, so it runs under Isaac's own interpreter (Python 3.11), under the
@@ -12,7 +12,12 @@ What it decides:
   (resolve -> Shared.environment) and what SimulationApp is given
   (launch_config);
 - the ports: the stream's, and the contact relay's (contacts_port);
-- pacing to a fixed fraction of real time (Pacer).
+- pacing to a fixed fraction of real time (Pacer);
+- the USD converter's command line and SimulationApp configuration, with
+  the same GPU settings (build_converter_parser, resolve_gpu,
+  converter_config), and the converter's GPU options for a given bring-up
+  command line (converter_gpu_argv; run as a script by the tools that call
+  the converter before the bring-up).
 
 With none of the shared-machine settings given, everything here gives what
 the bring-up did before they existed: the same SimulationApp configuration,
@@ -89,8 +94,34 @@ def _non_negative_float(text):
     return value
 
 
-def build_parser():
-    ap = argparse.ArgumentParser()
+GPU_OPTIONS = ('--gpu', '--restrict-cuda', '--gpu-render', '--gpu-physics')
+
+
+def add_gpu_arguments(group):
+    """The GPU settings, the same for every start of the simulator application:
+    the bring-up (build_parser) and the USD converter (build_converter_parser)."""
+    group.add_argument('--gpu', type=_non_negative_int, default=None, metavar='N',
+                       help='use GPU N only, numbered as nvidia-smi numbers them: rendering '
+                            'and physics on N, multi-GPU off. Without it Isaac Sim uses every '
+                            'GPU of the machine.')
+    group.add_argument('--restrict-cuda', action='store_true',
+                       help='with --gpu: also hide every other GPU from CUDA '
+                            '(CUDA_VISIBLE_DEVICES) before the simulator starts. Physics is '
+                            'then given CUDA device 0, the only one left, and rendering stays '
+                            'on N; that split is an assumption not yet checked on a machine '
+                            'with several GPUs (--gpu-render, --gpu-physics override it).')
+    group.add_argument('--gpu-render', dest='render_gpu', type=_non_negative_int,
+                       default=None, metavar='K',
+                       help='with --gpu: the render GPU index passed to Isaac Sim, if it is '
+                            'not the one --gpu gives (N).')
+    group.add_argument('--gpu-physics', dest='physics_gpu', type=_non_negative_int,
+                       default=None, metavar='K',
+                       help='with --gpu: the physics (CUDA) device index passed to Isaac Sim, '
+                            'if it is not the one --gpu gives (N; 0 with --restrict-cuda).')
+
+
+def build_parser(prog=None, add_help=True):
+    ap = argparse.ArgumentParser(prog=prog, add_help=add_help)
     ap.add_argument('--usd', default=None, help='robot USD (default: the generated one)')
     ap.add_argument('--headless', action='store_true')
     ap.add_argument('--stream', action='store_true',
@@ -167,24 +198,7 @@ def build_parser():
     shared = ap.add_argument_group(
         'on a machine shared with other people',
         'All off by default; see "On a machine shared with other people" in the README.')
-    shared.add_argument('--gpu', type=_non_negative_int, default=None, metavar='N',
-                        help='use GPU N only, numbered as nvidia-smi numbers them: rendering '
-                             'and physics on N, multi-GPU off. Without it Isaac Sim uses every '
-                             'GPU of the machine.')
-    shared.add_argument('--restrict-cuda', action='store_true',
-                        help='with --gpu: also hide every other GPU from CUDA '
-                             '(CUDA_VISIBLE_DEVICES) before the simulator starts. Physics is '
-                             'then given CUDA device 0, the only one left, and rendering stays '
-                             'on N; that split is an assumption not yet checked on a machine '
-                             'with several GPUs (--gpu-render, --gpu-physics override it).')
-    shared.add_argument('--gpu-render', dest='render_gpu', type=_non_negative_int,
-                        default=None, metavar='K',
-                        help='with --gpu: the render GPU index passed to Isaac Sim, if it is '
-                             'not the one --gpu gives (N).')
-    shared.add_argument('--gpu-physics', dest='physics_gpu', type=_non_negative_int,
-                        default=None, metavar='K',
-                        help='with --gpu: the physics (CUDA) device index passed to Isaac Sim, '
-                             'if it is not the one --gpu gives (N; 0 with --restrict-cuda).')
+    add_gpu_arguments(shared)
     shared.add_argument('--real-time-factor', type=_positive_float, default=None, metavar='F',
                         help='hold simulated time to F times real time (0.5: half speed) by '
                              'sleeping after each step. Without it the simulator runs as fast '
@@ -279,38 +293,7 @@ def resolve(args, environ):
     """
     s = Shared(given=shared_settings_given(args))
     s.domain = environ.get('ROS_DOMAIN_ID') or None
-
-    if args.gpu is None:
-        for flag, value in (('--restrict-cuda', args.restrict_cuda),
-                            ('--gpu-render', args.render_gpu is not None),
-                            ('--gpu-physics', args.physics_gpu is not None)):
-            if value:
-                raise SettingsError(f'{flag} needs --gpu')
-    else:
-        n = args.gpu
-        order = environ.get('CUDA_DEVICE_ORDER')
-        if order not in (None, '', 'PCI_BUS_ID'):
-            raise SettingsError(
-                f'CUDA_DEVICE_ORDER={order} is set: CUDA would number the GPUs differently '
-                'from nvidia-smi. Unset it; --gpu sets PCI_BUS_ID')
-        visible = environ.get('CUDA_VISIBLE_DEVICES')
-        if visible not in (None, '') and not (args.restrict_cuda and visible == str(n)):
-            raise SettingsError(
-                f'CUDA_VISIBLE_DEVICES={visible} is already set: with it the CUDA device '
-                'numbers are not nvidia-smi\'s. Unset it, or use --restrict-cuda, which sets '
-                f'it to {n}')
-        s.gpu = n
-        s.restrict_cuda = args.restrict_cuda
-        s.environment['CUDA_DEVICE_ORDER'] = 'PCI_BUS_ID'
-        if args.restrict_cuda:
-            s.environment['CUDA_VISIBLE_DEVICES'] = str(n)
-        s.render_gpu = n if args.render_gpu is None else args.render_gpu
-        if args.physics_gpu is not None:
-            s.physics_gpu = args.physics_gpu
-        else:
-            s.physics_gpu = 0 if args.restrict_cuda else n
-        s.config = {'active_gpu': s.render_gpu, 'physics_gpu': s.physics_gpu,
-                    'multi_gpu': False, 'max_gpu_count': 1}
+    _resolve_gpu(args, environ, s)
 
     if args.lag_budget is not None and args.real_time_factor is None:
         raise SettingsError('--lag-budget needs --real-time-factor')
@@ -343,10 +326,57 @@ def resolve(args, environ):
                 '/exts/omni.services.transport.server.http/allow_port_range': False})
             s.stream_ports_to_check.append((p, 'tcp', 'stream HTTP service',
                                             '--livestream-http-port'))
-        tcp =[p for p, proto, _, _ in s.stream_ports_to_check if proto == 'tcp']
+        tcp = [p for p, proto, _, _ in s.stream_ports_to_check if proto == 'tcp']
         if len(tcp) != len(set(tcp)):
             raise SettingsError('--livestream-port and --livestream-http-port must differ')
     return s
+
+
+def gpu_settings_given(args):
+    return (args.gpu is not None or args.restrict_cuda or args.render_gpu is not None
+            or args.physics_gpu is not None)
+
+
+def resolve_gpu(args, environ):
+    """The GPU settings alone, for a start that has no other settings (the
+    USD converter). The same checks and mapping as resolve()."""
+    s = Shared(given=gpu_settings_given(args))
+    _resolve_gpu(args, environ, s)
+    return s
+
+
+def _resolve_gpu(args, environ, s):
+    if args.gpu is None:
+        for flag, value in (('--restrict-cuda', args.restrict_cuda),
+                            ('--gpu-render', args.render_gpu is not None),
+                            ('--gpu-physics', args.physics_gpu is not None)):
+            if value:
+                raise SettingsError(f'{flag} needs --gpu')
+    else:
+        n = args.gpu
+        order = environ.get('CUDA_DEVICE_ORDER')
+        if order not in (None, '', 'PCI_BUS_ID'):
+            raise SettingsError(
+                f'CUDA_DEVICE_ORDER={order} is set: CUDA would number the GPUs differently '
+                'from nvidia-smi. Unset it; --gpu sets PCI_BUS_ID')
+        visible = environ.get('CUDA_VISIBLE_DEVICES')
+        if visible not in (None, '') and not (args.restrict_cuda and visible == str(n)):
+            raise SettingsError(
+                f'CUDA_VISIBLE_DEVICES={visible} is already set: with it the CUDA device '
+                'numbers are not nvidia-smi\'s. Unset it, or use --restrict-cuda, which sets '
+                f'it to {n}')
+        s.gpu = n
+        s.restrict_cuda = args.restrict_cuda
+        s.environment['CUDA_DEVICE_ORDER'] = 'PCI_BUS_ID'
+        if args.restrict_cuda:
+            s.environment['CUDA_VISIBLE_DEVICES'] = str(n)
+        s.render_gpu = n if args.render_gpu is None else args.render_gpu
+        if args.physics_gpu is not None:
+            s.physics_gpu = args.physics_gpu
+        else:
+            s.physics_gpu = 0 if args.restrict_cuda else n
+        s.config = {'active_gpu': s.render_gpu, 'physics_gpu': s.physics_gpu,
+                    'multi_gpu': False, 'max_gpu_count': 1}
 
 
 def launch_config(args, shared):
@@ -392,14 +422,17 @@ def stream_line(address, args):
     return line
 
 
+def _gpu_text(shared):
+    if shared.gpu is None:
+        return 'GPU not confined (Isaac Sim uses every GPU)'
+    return (f'GPU {shared.gpu}: render {shared.render_gpu}, physics {shared.physics_gpu}, '
+            'multi-GPU off, max 1 GPU; '
+            + ' '.join(f'{k}={v}' for k, v in sorted(shared.environment.items())))
+
+
 def confinement_line(args, shared):
     """One line saying what the bring-up was told to use."""
-    if shared.gpu is None:
-        gpu = 'GPU not confined (Isaac Sim uses every GPU)'
-    else:
-        gpu = (f'GPU {shared.gpu}: render {shared.render_gpu}, physics {shared.physics_gpu}, '
-               'multi-GPU off, max 1 GPU; '
-               + ' '.join(f'{k}={v}' for k, v in sorted(shared.environment.items())))
+    gpu = _gpu_text(shared)
     domain = f'ROS domain {shared.domain}' if shared.domain else 'ROS domain unset (0)'
     contacts = ('contacts off' if args.no_contacts
                 else f'contacts udp 127.0.0.1:{shared.contacts_port}')
@@ -417,6 +450,92 @@ def confinement_line(args, shared):
         pace = (f'pace {shared.real_time_factor:g} of real time, '
                 f'lag budget {shared.lag_budget:g} s')
     return f'{PREFIX} told to use: {gpu}; {domain}; {contacts}; {stream}; {pace}'
+
+
+# --------------------------------------------------------------------------
+# The USD converter (urdf_to_usd.py): it starts the simulator application too
+# --------------------------------------------------------------------------
+
+def build_converter_parser(prog=None):
+    """urdf_to_usd.py's command line: its own options, the GPU settings, and
+    the xacro arguments (name:=value) as one run of positional arguments,
+    which, as before, go after all the options or before all of them."""
+    ap = argparse.ArgumentParser(prog=prog)
+    ap.add_argument('--output', default=None,
+                    help='destination .usd (default: <pkg_share>/usd/ranger_xarm.usd)')
+    ap.add_argument('--force', action='store_true',
+                    help='convert even if the USD looks up to date')
+    ap.add_argument('--fix-base', action='store_true',
+                    help='weld the base to the world, matching the gz sim default')
+    ap.add_argument('--wheel-mu', type=float, default=1.2,
+                    help='friction for the tyre colliders (default 1.2, the '
+                         "value ranger_wheels.xacro asks for). The importer "
+                         'cannot read it from the xacro, so it is applied '
+                         'here; 0 leaves PhysX defaults in place.')
+    ap.add_argument('--wheel-contact-offset', type=float, default=None,
+                    help='PhysX contact offset for the tyre colliders, in '
+                         'metres. Left unset they take the scene default, '
+                         'a couple of centimetres, so contacts are '
+                         'generated early and held. Set small '
+                         '(e.g. 0.002) to make contact closer to the strict '
+                         'rigid contact dartsim gives the gz side.')
+    ap.add_argument('--wheel-rest-offset', type=float, default=None,
+                    help='PhysX rest offset for the tyre colliders, in '
+                         'metres. Pair with --wheel-contact-offset; PhysX '
+                         'requires contact offset > rest offset.')
+    ap.add_argument('--velocity-drive-joints', default='_wheel_joint',
+                    help='substring; joints matching it get a velocity drive '
+                         '(stiffness 0) instead of a position drive')
+    ap.add_argument('xacro_args', nargs='*',
+                    help='passed through to xacro, e.g. add_gripper:=true')
+    # The converter starts the simulator application, so on a shared machine
+    # it needs the bring-up's GPU settings: the same options, by the same code.
+    add_gpu_arguments(ap.add_argument_group(
+        'on a machine shared with other people',
+        'All off by default; give the converter the same GPU settings as the bring-up.'))
+    return ap
+
+
+def converter_config(shared):
+    """The converter's SimulationApp configuration: what it always passed,
+    plus the GPU keys when a GPU setting is given."""
+    return {'headless': True, **shared.config}
+
+
+def converter_line(shared):
+    """One line saying what the converter was told to use."""
+    return f'{PREFIX} urdf_to_usd told to use: {_gpu_text(shared)}'
+
+
+def converter_gpu_argv(bringup_argv):
+    """The converter's GPU options for a bring-up command line.
+
+    The bring-up's arguments are parsed by the bring-up's own parser, so every
+    form it accepts (--gpu=1, an abbreviation such as --restrict) gives the
+    converter the same setting. Returns normalised options, empty when the
+    bring-up is given no GPU setting. A command line the bring-up would
+    refuse raises SystemExit (argparse) or SettingsError.
+    """
+    # No help option here: argparse would print the help to stdout and exit 0
+    # (for -h, --help and forms such as -hgpu), and a caller would take that
+    # text for the converter's options. Without it, those are errors (exit 2).
+    args = build_parser(prog='ISAAC_ARGS', add_help=False).parse_args(list(bringup_argv))
+    resolve_gpu(args, {})                       # the same refusals, environment aside
+    return gpu_argv(args)
+
+
+def gpu_argv(args):
+    """The GPU options in parsed arguments, normalised (empty when none)."""
+    out = []
+    if args.gpu is not None:
+        out += ['--gpu', str(args.gpu)]
+    if args.restrict_cuda:
+        out.append('--restrict-cuda')
+    if args.render_gpu is not None:
+        out += ['--gpu-render', str(args.render_gpu)]
+    if args.physics_gpu is not None:
+        out += ['--gpu-physics', str(args.physics_gpu)]
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -575,3 +694,35 @@ class Pacer:
 
     def close(self):
         self.log(self.summary())
+
+
+# --------------------------------------------------------------------------
+# For the shell scripts that run the converter before the bring-up
+# --------------------------------------------------------------------------
+
+def main(argv=None):
+    """python3 isaac_settings.py converter-gpu-args [isaac_bringup.py arguments...]
+
+    Prints, on one line, the GPU options the converter must be given for
+    those bring-up arguments (nothing when there is no GPU setting). Exits 2
+    with a message for arguments the bring-up would refuse.
+    """
+    import sys
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if not argv or argv[0] != 'converter-gpu-args':
+        sys.exit('usage: isaac_settings.py converter-gpu-args [isaac_bringup.py arguments...]')
+    rest = argv[1:]
+    # argparse would print help to stdout and exit 0, which a caller would
+    # read as the converter's options.
+    if any(t == '-h' or (len(t) > 4 and '--help'.startswith(t)) for t in rest):
+        print('ISAAC_ARGS: --help is not a setting', file=sys.stderr)
+        sys.exit(2)
+    try:
+        print(' '.join(converter_gpu_argv(rest)))
+    except SettingsError as exc:
+        print(f'ISAAC_ARGS: {exc}', file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == '__main__':
+    main()

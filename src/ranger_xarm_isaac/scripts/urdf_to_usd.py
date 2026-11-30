@@ -20,7 +20,6 @@ was built from, so re-running this is cheap. Pass --force to rebuild
 anyway, which is what you want after changing xacro ARGUMENTS rather
 than xacro files, since those do not show up as mtimes.
 """
-import argparse
 import os
 import re
 import subprocess
@@ -36,6 +35,11 @@ except ModuleNotFoundError:
         "    source /opt/ros/jazzy/setup.bash && source install/setup.bash\n"
         "then re-run this with the Isaac Sim interpreter ($ISAACSIM_PYTHON_EXE: python.sh in a standalone install)."
     )
+
+# The command line and the GPU settings (the bring-up's, by the same code)
+# live in isaac_settings.py, which imports nothing of the simulator.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import isaac_settings  # noqa: E402
 
 
 def newest_source_mtime(pkg_share):
@@ -326,35 +330,11 @@ def _set_wheel_contact_offsets(out_usd, contact, rest, Usd, UsdPhysics):
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--output', default=None,
-                    help='destination .usd (default: <pkg_share>/usd/ranger_xarm.usd)')
-    ap.add_argument('--force', action='store_true',
-                    help='convert even if the USD looks up to date')
-    ap.add_argument('--fix-base', action='store_true',
-                    help='weld the base to the world, matching the gz sim default')
-    ap.add_argument('--wheel-mu', type=float, default=1.2,
-                    help='friction for the tyre colliders (default 1.2, the '
-                         "value ranger_wheels.xacro asks for). The importer "
-                         'cannot read it from the xacro, so it is applied '
-                         'here; 0 leaves PhysX defaults in place.')
-    ap.add_argument('--wheel-contact-offset', type=float, default=None,
-                    help='PhysX contact offset for the tyre colliders, in '
-                         'metres. Left unset they take the scene default, '
-                         'a couple of centimetres, so contacts are '
-                         'generated early and held. Set small '
-                         '(e.g. 0.002) to make contact closer to the strict '
-                         'rigid contact dartsim gives the gz side.')
-    ap.add_argument('--wheel-rest-offset', type=float, default=None,
-                    help='PhysX rest offset for the tyre colliders, in '
-                         'metres. Pair with --wheel-contact-offset; PhysX '
-                         'requires contact offset > rest offset.')
-    ap.add_argument('--velocity-drive-joints', default='_wheel_joint',
-                    help='substring; joints matching it get a velocity drive '
-                         '(stiffness 0) instead of a position drive')
-    ap.add_argument('xacro_args', nargs='*',
-                    help='passed through to xacro, e.g. add_gripper:=true')
-    args = ap.parse_args()
+    args = isaac_settings.build_converter_parser().parse_args()
+    try:
+        gpu = isaac_settings.resolve_gpu(args, os.environ)
+    except isaac_settings.SettingsError as exc:
+        sys.exit(f'{isaac_settings.PREFIX} {exc}')
 
     try:
         desc_share = get_package_share_directory('ranger_xarm_description')
@@ -386,9 +366,15 @@ def main():
     with open(tmp_urdf, 'w') as f:
         f.write(urdf_text)
 
+    # Before the simulator is imported: CUDA reads its device list once, when
+    # it starts. Nothing here unless a GPU setting was given.
+    os.environ.update(gpu.environment)
+    if gpu.given:
+        print(isaac_settings.converter_line(gpu), flush=True)
+
     # Kit has to be up before any omni import resolves.
     from isaacsim import SimulationApp
-    kit = SimulationApp({'headless': True})
+    kit = SimulationApp(isaac_settings.converter_config(gpu))
 
     import omni.kit.commands
 

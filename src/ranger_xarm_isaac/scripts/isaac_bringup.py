@@ -67,10 +67,14 @@ except Exception as exc:
 
 usd_path = args.usd or os.path.join(isaac_share, 'usd', 'ranger_xarm.usd')
 if not os.path.exists(usd_path):
+    # With a GPU setting, the converter (it starts the simulator application
+    # too) is shown with the same one.
+    _conv_gpu = ''.join(' ' + a for a in isaac_settings.gpu_argv(args))
     sys.exit(
         f'no USD at {usd_path}\n'
         'Generate it first:\n'
         f'    $ISAACSIM_PYTHON_EXE {isaac_share}/../../lib/ranger_xarm_isaac/urdf_to_usd.py'
+        f'{_conv_gpu}'
     )
 
 # Before the simulator is imported: CUDA reads its device list once, when it
@@ -170,7 +174,9 @@ def find_articulation_root(stage_obj, under):
 articulation_path = find_articulation_root(stage.get_current_stage(), args.stage_path)
 if articulation_path is None:
     print(f'[ranger_xarm_isaac] no articulation found under {args.stage_path}. '
-          'Regenerate the USD with urdf_to_usd.py; an older one may lack a '
+          'Regenerate the USD with urdf_to_usd.py'
+          + ''.join(' ' + a for a in isaac_settings.gpu_argv(args))
+          + '; an older one may lack a '
           'defaultPrim, which makes the reference resolve to nothing.',
           flush=True)
     simulation_app.close()

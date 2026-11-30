@@ -20,8 +20,10 @@ install(PROGRAMS
   scripts/isaac_contact_relay.py
   DESTINATION lib/${PROJECT_NAME}
 )
-# Imported by isaac_bringup.py, isaac_contacts.py, isaac_contact_relay.py
-# (from their own directory) and control.launch.py; not run on its own.
+# Imported by isaac_bringup.py, urdf_to_usd.py, isaac_contacts.py,
+# isaac_contact_relay.py (from their own directory) and control.launch.py; run
+# as `python3 -I isaac_settings.py converter-gpu-args ...` by the tools that
+# call the converter before the bring-up.
 install(FILES
   scripts/isaac_settings.py
   DESTINATION lib/${PROJECT_NAME}

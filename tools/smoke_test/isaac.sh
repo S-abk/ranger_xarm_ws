@@ -9,7 +9,8 @@
 #
 # ISAAC_ARGS go to isaac_bringup.py, CONTROL_ARGS to control.launch.py (both
 # empty by default), e.g. the settings for a machine shared with other people
-# (src/ranger_xarm_isaac/README.md).
+# (src/ranger_xarm_isaac/README.md). The GPU settings among ISAAC_ARGS go to
+# the USD converter as well, which starts the simulator application too.
 #
 # Needs ISAACSIM_PYTHON_EXE (see the top-level README) and the workspace
 # built with colcon build --packages-up-to ranger_xarm_isaac. The USD goes
@@ -48,14 +49,19 @@ stop() {
 trap 'stop; [ -n "$DAEMON_WAS_UP" ] || ros2 daemon stop >/dev/null 2>&1' EXIT
 fail_setup() { echo "FAIL  $1; tail of $2:"; tail -20 "$2"; echo "isaac smoke test FAILED"; exit 2; }
 
-echo "=== isaac: generating the wheeled USD"
-"$ISAACSIM_PYTHON_EXE" "$P/lib/ranger_xarm_isaac/urdf_to_usd.py" --force --output "$USD" \
-    use_wheels:=true fix_base_to_world:=false wheels_command_interface:=velocity \
-    > "$LOG_DIR/urdf_to_usd.log" 2>&1 && [ -f "$USD" ] || fail_setup "USD generation" "$LOG_DIR/urdf_to_usd.log"
-
 # Split on spaces into arguments, without file-name expansion.
 read -r -a ISAAC_ARGV <<< "$ISAAC_ARGS"
 read -r -a CONTROL_ARGV <<< "$CONTROL_ARGS"
+# The converter starts the simulator application too: it gets the GPU
+# settings found in ISAAC_ARGS, read by the bring-up's own parser.
+CONV_GPU=$(python3 -I "$P/lib/ranger_xarm_isaac/isaac_settings.py" converter-gpu-args "${ISAAC_ARGV[@]}") \
+    || { echo "FAIL  ISAAC_ARGS refused (see above)"; echo "isaac smoke test FAILED"; exit 2; }
+read -r -a CONV_GPU_ARGV <<< "$CONV_GPU"
+
+echo "=== isaac: generating the wheeled USD ${CONV_GPU_ARGV[*]}"
+"$ISAACSIM_PYTHON_EXE" "$P/lib/ranger_xarm_isaac/urdf_to_usd.py" "${CONV_GPU_ARGV[@]}" --force --output "$USD" \
+    use_wheels:=true fix_base_to_world:=false wheels_command_interface:=velocity \
+    > "$LOG_DIR/urdf_to_usd.log" 2>&1 && [ -f "$USD" ] || fail_setup "USD generation" "$LOG_DIR/urdf_to_usd.log"
 
 echo "=== isaac: isaac_bringup.py --headless ${ISAAC_ARGV[*]}"
 setsid "$ISAACSIM_PYTHON_EXE" "$P/lib/ranger_xarm_isaac/isaac_bringup.py" --headless --usd "$USD" \
