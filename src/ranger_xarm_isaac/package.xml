@@ -47,6 +47,8 @@
   <exec_depend>moveit_simple_controller_manager</exec_depend>
   <exec_depend>rviz2</exec_depend>
 
+  <test_depend>ament_cmake_pytest</test_depend>
+
   <!-- Isaac Sim itself is deliberately not a dependency. It is installed
        out of tree and runs under its own interpreter, so
        rosdep cannot resolve it and colcon must not try. urdf_to_usd.py is

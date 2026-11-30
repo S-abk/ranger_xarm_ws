@@ -20,9 +20,23 @@ install(PROGRAMS
   scripts/isaac_contact_relay.py
   DESTINATION lib/${PROJECT_NAME}
 )
+# Imported by isaac_bringup.py, isaac_contacts.py, isaac_contact_relay.py
+# (from their own directory) and control.launch.py; not run on its own.
+install(FILES
+  scripts/isaac_settings.py
+  DESTINATION lib/${PROJECT_NAME}
+)
 
 install(FILES README.md
   DESTINATION share/${PROJECT_NAME}
 )
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  # The bring-up's settings for a shared machine (GPU, ports, pacing) and
+  # that, without them, it does what it did before. Needs no simulator.
+  ament_add_pytest_test(test_isaac_settings test/test_isaac_settings.py
+    TIMEOUT 60)
+endif()
 
 ament_package()
