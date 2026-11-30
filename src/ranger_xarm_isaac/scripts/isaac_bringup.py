@@ -174,7 +174,9 @@ def find_articulation_root(stage_obj, under):
 articulation_path = find_articulation_root(stage.get_current_stage(), args.stage_path)
 if articulation_path is None:
     print(f'[ranger_xarm_isaac] no articulation found under {args.stage_path}. '
-          'Regenerate the USD with urdf_to_usd.py; an older one may lack a '
+          'Regenerate the USD with urdf_to_usd.py'
+          + ''.join(' ' + a for a in isaac_settings.gpu_argv(args))
+          + '; an older one may lack a '
           'defaultPrim, which makes the reference resolve to nothing.',
           flush=True)
     simulation_app.close()

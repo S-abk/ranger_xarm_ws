@@ -514,6 +514,12 @@ def test_converter_todays_arguments_and_defaults_unchanged():
         assert actions[dest].default == default, option
     assert actions['xacro_args'].option_strings == [] and actions['xacro_args'].nargs == '*'
     assert actions['xacro_args'].default is None
+    # the value types, as on main
+    for dest in ('wheel_mu', 'wheel_contact_offset', 'wheel_rest_offset'):
+        assert actions[dest].type is float, dest
+    for dest in ('output', 'velocity_drive_joints', 'xacro_args'):
+        assert actions[dest].type is None, dest
+    assert actions['force'].nargs == 0 and actions['fix_base'].nargs == 0
 
 
 def test_converter_todays_abbreviations_still_mean_the_same():
@@ -641,13 +647,25 @@ def test_converter_gpu_argv_refusals():
     (['--no-such-option'], 2, '', 'unrecognized arguments'),
     (['--help'], 2, '', 'ISAAC_ARGS: --help is not a setting'),
     (['-h'], 2, '', 'ISAAC_ARGS: --help is not a setting'),
+    # help forms the explicit check does not name: still an error, never help text on stdout
+    (['--gpu', '1', '-hgpu'], 2, '', 'unrecognized arguments: -hgpu'),
+    (['--gpu', '1', '-h1'], 2, '', 'unrecognized arguments: -h1'),
 ])
 def test_converter_gpu_args_command(argv, rc, out, err):
     import subprocess
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts',
                           'isaac_settings.py')
-    p = subprocess.run([sys.executable, script, 'converter-gpu-args', *argv],
+    p = subprocess.run([sys.executable, '-I', script, 'converter-gpu-args', *argv],
                        capture_output=True, text=True)
     assert p.returncode == rc
     assert p.stdout == out
-    assert err in p.stderr
+    if err:
+        assert err in p.stderr
+    else:
+        assert p.stderr == ''
+
+
+def test_converter_gpu_argv_has_no_help_option():
+    with pytest.raises(SystemExit) as exc:
+        s.converter_gpu_argv(['--gpu', '1', '-hgpu'])
+    assert exc.value.code == 2

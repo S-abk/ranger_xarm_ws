@@ -120,8 +120,8 @@ def add_gpu_arguments(group):
                             'if it is not the one --gpu gives (N; 0 with --restrict-cuda).')
 
 
-def build_parser(prog=None):
-    ap = argparse.ArgumentParser(prog=prog)
+def build_parser(prog=None, add_help=True):
+    ap = argparse.ArgumentParser(prog=prog, add_help=add_help)
     ap.add_argument('--usd', default=None, help='robot USD (default: the generated one)')
     ap.add_argument('--headless', action='store_true')
     ap.add_argument('--stream', action='store_true',
@@ -516,7 +516,10 @@ def converter_gpu_argv(bringup_argv):
     bring-up is given no GPU setting. A command line the bring-up would
     refuse raises SystemExit (argparse) or SettingsError.
     """
-    args = build_parser(prog='ISAAC_ARGS').parse_args(list(bringup_argv))
+    # No help option here: argparse would print the help to stdout and exit 0
+    # (for -h, --help and forms such as -hgpu), and a caller would take that
+    # text for the converter's options. Without it, those are errors (exit 2).
+    args = build_parser(prog='ISAAC_ARGS', add_help=False).parse_args(list(bringup_argv))
     resolve_gpu(args, {})                       # the same refusals, environment aside
     return gpu_argv(args)
 

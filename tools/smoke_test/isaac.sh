@@ -54,7 +54,7 @@ read -r -a ISAAC_ARGV <<< "$ISAAC_ARGS"
 read -r -a CONTROL_ARGV <<< "$CONTROL_ARGS"
 # The converter starts the simulator application too: it gets the GPU
 # settings found in ISAAC_ARGS, read by the bring-up's own parser.
-CONV_GPU=$(python3 "$P/lib/ranger_xarm_isaac/isaac_settings.py" converter-gpu-args "${ISAAC_ARGV[@]}") \
+CONV_GPU=$(python3 -I "$P/lib/ranger_xarm_isaac/isaac_settings.py" converter-gpu-args "${ISAAC_ARGV[@]}") \
     || { echo "FAIL  ISAAC_ARGS refused (see above)"; echo "isaac smoke test FAILED"; exit 2; }
 read -r -a CONV_GPU_ARGV <<< "$CONV_GPU"
 

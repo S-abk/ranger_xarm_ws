@@ -72,7 +72,7 @@ else
   # Split on spaces into arguments, without file-name expansion. The converter
   # gets the GPU settings found in them, read by the bring-up's own parser.
   read -r -a ISAAC_ARGV <<< "$ISAAC_ARGS"
-  CONV_GPU=$(python3 "$P/lib/ranger_xarm_isaac/isaac_settings.py" converter-gpu-args "${ISAAC_ARGV[@]}") \
+  CONV_GPU=$(python3 -I "$P/lib/ranger_xarm_isaac/isaac_settings.py" converter-gpu-args "${ISAAC_ARGV[@]}") \
       || { echo "FAIL  ISAAC_ARGS refused (see above)"; exit 2; }
   read -r -a CONV_GPU_ARGV <<< "$CONV_GPU"
   echo "=== isaac: generating the USD (arm welded to the world) ${CONV_GPU_ARGV[*]}"
