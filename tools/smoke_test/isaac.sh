@@ -4,6 +4,12 @@
 # run probe.py with every check (drive, sensors, arm, MoveIt), shut it all down.
 #
 #   tools/smoke_test/isaac.sh
+#   ISAAC_ARGS="--gpu 1 --restrict-cuda --contacts-port domain" \
+#   CONTROL_ARGS="contacts_port:=domain" tools/smoke_test/isaac.sh
+#
+# ISAAC_ARGS go to isaac_bringup.py, CONTROL_ARGS to control.launch.py (both
+# empty by default), e.g. the settings for a machine shared with other people
+# (src/ranger_xarm_isaac/README.md).
 #
 # Needs ISAACSIM_PYTHON_EXE (see the top-level README) and the workspace
 # built with colcon build --packages-up-to ranger_xarm_isaac. The USD goes
@@ -24,6 +30,11 @@ export FASTRTPS_DEFAULT_PROFILES_FILE=$(ros2 pkg prefix ranger_xarm_bringup)/sha
 P=$(ros2 pkg prefix ranger_xarm_isaac)
 USD=$LOG_DIR/usd/ranger_xarm_wheeled.usd
 
+# The ROS daemon serves everyone on this domain: stop it at the end only if
+# it was not already running when this script started.
+DAEMON_WAS_UP=
+ros2 daemon status 2>/dev/null | grep -q "is running" && DAEMON_WAS_UP=1
+
 IG= CG= MG=
 stop() {
   for g in $MG $CG $IG; do kill -INT -- -"$g" 2>/dev/null; done
@@ -34,7 +45,7 @@ stop() {
   for g in $MG $CG $IG; do kill -9 -- -"$g" 2>/dev/null; done
   IG= CG= MG=
 }
-trap 'stop; ros2 daemon stop >/dev/null 2>&1' EXIT
+trap 'stop; [ -n "$DAEMON_WAS_UP" ] || ros2 daemon stop >/dev/null 2>&1' EXIT
 fail_setup() { echo "FAIL  $1; tail of $2:"; tail -20 "$2"; echo "isaac smoke test FAILED"; exit 2; }
 
 echo "=== isaac: generating the wheeled USD"
@@ -42,9 +53,13 @@ echo "=== isaac: generating the wheeled USD"
     use_wheels:=true fix_base_to_world:=false wheels_command_interface:=velocity \
     > "$LOG_DIR/urdf_to_usd.log" 2>&1 && [ -f "$USD" ] || fail_setup "USD generation" "$LOG_DIR/urdf_to_usd.log"
 
-echo "=== isaac: isaac_bringup.py --headless"
+# Split on spaces into arguments, without file-name expansion.
+read -r -a ISAAC_ARGV <<< "$ISAAC_ARGS"
+read -r -a CONTROL_ARGV <<< "$CONTROL_ARGS"
+
+echo "=== isaac: isaac_bringup.py --headless ${ISAAC_ARGV[*]}"
 setsid "$ISAACSIM_PYTHON_EXE" "$P/lib/ranger_xarm_isaac/isaac_bringup.py" --headless --usd "$USD" \
-    > "$LOG_DIR/isaac.log" 2>&1 &
+    "${ISAAC_ARGV[@]}" > "$LOG_DIR/isaac.log" 2>&1 &
 IG=$!
 up=
 for i in $(seq 1 150); do
@@ -55,8 +70,9 @@ done
 [ -n "$up" ] || fail_setup "Isaac never published /clock" "$LOG_DIR/isaac.log"
 echo "Isaac publishing /clock"
 
-echo "=== isaac: control.launch.py drive_base:=true"
-setsid ros2 launch ranger_xarm_isaac control.launch.py drive_base:=true > "$LOG_DIR/control.log" 2>&1 &
+echo "=== isaac: control.launch.py drive_base:=true ${CONTROL_ARGV[*]}"
+setsid ros2 launch ranger_xarm_isaac control.launch.py drive_base:=true "${CONTROL_ARGV[@]}" \
+    > "$LOG_DIR/control.log" 2>&1 &
 CG=$!
 up=
 for i in $(seq 1 120); do

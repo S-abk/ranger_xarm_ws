@@ -190,7 +190,9 @@ committed; the arm, gripper and 4WIS base are driven through ros2_control's
 topic-based hardware interface (`topic_based_hardware_interfaces`, pulled by
 `ranger_xarm.repos`), and the Ouster OS0 (with its IMU), RPLIDAR A1M8, gantry
 D455 and wrist D435 publish on the same topics and frames as the real drivers. Details and
-pitfalls: `src/ranger_xarm_isaac/README.md`.
+pitfalls: `src/ranger_xarm_isaac/README.md`. On a machine shared with other people (several
+GPUs, other people's simulators), see its section of that name: one GPU, your own domain and
+ports, and pacing to a fixed fraction of real time.
 
 Isaac Sim's scripts run under Isaac's own Python, not the system one. Point
 `ISAACSIM_PYTHON_EXE` at it once (the variable NVIDIA's own install docs use):

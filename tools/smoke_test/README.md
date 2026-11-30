@@ -36,6 +36,22 @@ This generates the wheeled USD into the log directory, so the one in
 `control.launch.py drive_base:=true` and `moveit.launch.py`, and runs the
 `base` checks plus the MoveIt ones.
 
+`ISAAC_ARGS` and `CONTROL_ARGS` (empty by default) are added to the
+`isaac_bringup.py` and `control.launch.py` command lines. On a machine shared
+with other people, run it on your own GPU and domain, with the contacts port
+taken from the domain (see "On a machine shared with other people" in
+`src/ranger_xarm_isaac/README.md`):
+
+```bash
+SMOKE_DOMAIN_ID=<your domain> \
+ISAAC_ARGS="--gpu <N> --restrict-cuda --contacts-port domain" \
+CONTROL_ARGS="contacts_port:=domain" tools/smoke_test/isaac.sh
+```
+
+At the end the script stops the ROS daemon only if none was running on its
+domain when it started. `ISAAC_ARGS` and `CONTROL_ARGS` are split on spaces,
+without file-name expansion.
+
 The real-time factor depends on the machine and is information, not a pass
 criterion. Measured values:
 

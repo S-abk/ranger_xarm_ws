@@ -8,7 +8,7 @@
     the real robot uses, spawned into a gz world with gz_ros2_control driving
     the arm. Nothing in this package is needed to run the physical robot.
   </description>
-  <maintainer email="solanrewaju2020@fau.edu">Ranger xArm maintainers</maintainer>
+  <maintainer email="117982032+S-abk@users.noreply.github.com">Ranger xArm maintainers</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>

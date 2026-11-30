@@ -32,7 +32,7 @@ from omni.physx import get_physx_simulation_interface
 from omni.physx.bindings._physx import ContactEventType
 from pxr import PhysicsSchemaTools, PhysxSchema, Usd, UsdPhysics
 
-DEFAULT_PORT = 47811
+from isaac_settings import CONTACTS_PORT_DEFAULT as DEFAULT_PORT  # --contacts-port
 GROUND = ('/groundPlane',)
 
 

@@ -53,14 +53,149 @@ $ISAACSIM_PYTHON_EXE $P/lib/ranger_xarm_isaac/isaac_bringup.py --stream   # plus
 WebRTC (`omni.services.livestream.nvcf` in Isaac Sim 5.1; the extension name
 is version specific). Connect with NVIDIA's *Isaac Sim WebRTC Streaming
 Client* (the 1.1.x AppImage for 5.1) to `ISAACSIM_STREAM_ADDRESS`. It needs
-TCP 49100 (signalling) and UDP 47998 (video) to reach the remote machine.
-There is no authentication, so keep it on the VPN.
+TCP 49100 (signalling, `--livestream-port`) and UDP 47998 (video) to reach the
+remote machine. There is no authentication, so keep it on the VPN. If the
+signalling port is already taken, the bring-up ends with a message naming it.
 
 Keep the ROS graph on the remote machine (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`
 there): the raw sensor streams (the Ouster cloud, the RealSense colour and depth images)
 come to roughly 95 MB/s, far more than a VPN carries well. RViz is better
 run on the remote machine too, behind a remote desktop, than fed over the
 tunnel.
+
+## On a machine shared with other people
+
+Started as above, the bring-up is not confined to anything: Isaac Sim uses
+every GPU of the machine (unless told otherwise, SimulationApp turns
+multi-GPU on and puts physics on CUDA device 0), the stream takes its fixed
+ports, and the contacts go to UDP 47811. On a machine with several GPUs that
+other people use too, these settings keep it to your share. All of them are
+off by default; without them nothing changes.
+
+The form for a shared machine is `--gpu N --restrict-cuda`, the two
+together, on one GPU N. Nothing here needs more than one GPU per person.
+Seen once on one machine: two stacks of one account started at the same
+moment both stopped making progress while generating their USDs, so start
+a second stack only after the first is up.
+
+```bash
+nvidia-smi --query-gpu=index,pci.bus_id,memory.used --format=csv   # pick a free GPU: N
+# In every shell below, besides the workspace and the shared-memory profile:
+export ROS_DOMAIN_ID=<a domain nobody else on the machine uses>
+export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+
+$ISAACSIM_PYTHON_EXE $P/lib/ranger_xarm_isaac/isaac_bringup.py --headless --usd $USD \
+    --gpu N --restrict-cuda --contacts-port domain --real-time-factor 0.5
+ros2 launch ranger_xarm_isaac control.launch.py drive_base:=true contacts_port:=domain
+```
+
+Given any of these settings, the bring-up prints one line, `told to use: ...`,
+with the GPU indices it passed, the CUDA variables it set, the domain, the
+ports and the pace.
+
+**Memory.** Measured on one machine (a laptop, Isaac Sim 5.1, the Isaac smoke
+test with every sensor on): the processes of one stack together peaked at
+10.3 GiB in the earliest of three runs in one session and at 4.4 and 4.5 GiB
+in the two after it (the difference is not explained); an attempt under an
+8 GB limit before them was stopped by that limit while the simulator was
+still starting. Allow well over 8 GB per person.
+
+**The GPU.** `--gpu N`, with N as `nvidia-smi` numbers the GPUs, passes Isaac
+Sim's `active_gpu` and `physics_gpu` as N, `multi_gpu` false and
+`max_gpu_count` 1, and sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` so that CUDA
+numbers the GPUs as `nvidia-smi` does (its own default order is fastest
+first). CUDA may still open a context on every other GPU. `--restrict-cuda`
+also sets `CUDA_VISIBLE_DEVICES=N` before the simulator starts, so that CUDA
+sees GPU N only. CUDA then calls it device 0, so physics is given 0, while
+rendering is still given N, on the reading that Isaac Sim numbers its render
+GPU (`/renderer/activeGpu`, see its installation FAQ) as `nvidia-smi` does
+and not as CUDA does. That split is an assumption, not yet checked on a
+machine with several GPUs. If the check below shows the load
+elsewhere, `--gpu-render` and `--gpu-physics` set the two indices directly.
+Even with the restriction, a small graphics allocation may remain on the
+other GPUs (not measured here). The bring-up refuses `--gpu` when
+`CUDA_VISIBLE_DEVICES` or `CUDA_DEVICE_ORDER` is already set to something
+else.
+
+**Checking that it held.** While it runs, with `PID` the process ID of the
+simulator's Python. That is not the PID of `python.sh`, which starts Python
+as a child: with the wrong one the check below prints nothing, which looks
+like success.
+
+```bash
+pgrep -u "$USER" -a -f isaac_bringup.py   # two lines: python.sh, and its child .../kit/python/bin/python3
+PID=<the python3 one>
+nvidia-smi --query-compute-apps=pid,gpu_bus_id,used_memory --format=csv,noheader | grep "^$PID,"
+nvidia-smi | grep "$PID"     # the process table, graphics (type G) use included
+```
+
+The first should print one line, with GPU N's bus ID; a line with any other
+bus ID is a GPU it should not be using. If the check shows the simulator on
+any other GPU, stop it at once (Ctrl-C in its shell) before you try again.
+
+A start that is killed (by a memory limit, say) can leave files of its own
+behind: `/dev/shm/carb-RStringInternals-<PID>` and
+`/dev/shm/sem.carb-RStringInternals-<PID>`, named by the killed process's ID,
+and an empty `/tmp/carb.<random>` directory. They belong to the account that
+started it, which should remove them.
+
+**The ROS domain.** Isaac's ROS bridge and the ROS side both take the
+domain from `ROS_DOMAIN_ID` in their shell, so export the same one in every
+shell. Discovery stays limited to this machine. If nodes in your own domain
+do not find each other with the large shared-memory profile, do not widen
+discovery to the network: Fast DDS keeps shared-memory files in `/dev/shm`
+that all accounts share (`ls -l /dev/shm | grep fastrtps`), which is one
+place to look, not an established cause.
+
+**The contacts port.** The contacts reach the relay over UDP on this
+machine, so two stacks on one machine need two ports. `--contacts-port domain`
+for the bring-up and `contacts_port:=domain` for `control.launch.py` both give
+47811 + `ROS_DOMAIN_ID` (domains 0 to 101; above that, give a number to
+both). With no `ROS_DOMAIN_ID` set, ROS uses domain 0, and `domain` gives
+47811, the same port as the default, which separates nothing. The relay
+exits with a message naming the port if it is taken.
+
+**The stream.** It has no authentication: anyone who can reach its ports
+sees the viewport and can work the UI, and on a shared machine that
+includes everyone else on it. Its ports are `--livestream-port` (TCP,
+signalling, default 49100), `--livestream-media-port` (UDP, video, by default
+one of 47998-48020) and `--livestream-http-port` (TCP, an HTTP service the
+stream extension serves on all interfaces, by default 8011 or, if that is
+taken, a random free one in 8000-8100). As found with Isaac Sim 5.1 on one
+machine, with no client connected: the signalling port and the HTTP service
+listen on all interfaces (0.0.0.0), on the ports given; the media port was
+not open while no client was connected, so whether `--livestream-media-port`
+holds is not yet checked. Two people streaming at once need different
+ports. Every port given is tried before the simulator starts, and so is the
+signalling port when it is left at its default; one that is taken ends the
+bring-up with a message naming it.
+
+**Other ports.** Seen on one machine, with and without these settings:
+besides its ROS 2 ports, the simulator binds UDP 7000 (in some runs 7002 as
+well) on all interfaces. What opens them, and whether two stacks on one
+machine clash on them, is not yet known.
+
+**Pacing.** Without `--real-time-factor` the simulator runs as fast as it
+can, so how much simulated time passes per second, and with it how many
+control cycles fit in a simulated second, depends on the machine and on how
+busy it is. `--real-time-factor F` sleeps after each step so that simulated
+time never gets ahead of F times real time; pick F below what the machine
+manages running free. Every 10 s it prints the fraction achieved over those
+10 s and the running totals:
+
+    pace: target 0.50, achieved 0.50 over the last 10.0 s; since start 0.50 over 120.0 s, lag drops 0 (0.00 s dropped) in all
+
+so the last such line is the summary when the simulator is stopped by a
+signal (Ctrl-C, or the smoke test stopping it). A `pace total` line follows
+only when the simulator closes normally. When the loop falls behind by up
+to `--lag-budget` seconds (default 1), it makes the lag up by running
+unpaced; a lag that grows beyond the budget is dropped whole (counted, and
+pacing goes on from there). While it makes up, the simulation runs faster
+than F. A pause of the simulation is neither lag nor a drop.
+With a person driving the robot in the loop that shows as the robot running
+ahead, so use a small budget there, or `--lag-budget 0`, which never makes
+anything up. If simulated time goes back (a reset), pacing starts again
+from there, and a line says so.
 
 ## Two traps that cost real time
 
@@ -387,7 +522,8 @@ and an empty list when it ends; each new contact is also logged as a
 warning. The first message of a contact can carry no point and 0 N (PhysX
 reports the pair a step before its contact data).
 
-It goes through UDP (`--contacts-port`, 47811) because Isaac runs Python
+It goes through UDP (`--contacts-port` and `control.launch.py contacts_port:=`,
+both 47811 by default; see "On a machine shared with other people") because Isaac runs Python
 3.11 and the system's Jazzy rclpy is built for 3.12. The bridge's bundled
 rclpy aborts on the system's message libraries, and replacing them for the
 whole process would swap the bridge's Fast DDS too.
