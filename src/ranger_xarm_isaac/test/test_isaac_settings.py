@@ -482,3 +482,172 @@ def test_try_bind_sees_a_port_this_test_holds(proto, kind):
     finally:
         holder.close()
     assert s.try_bind(port, proto) is True
+
+
+# ---------------------------------------------------------------------------
+# The USD converter (urdf_to_usd.py)
+# ---------------------------------------------------------------------------
+
+# The arguments urdf_to_usd.py accepted before the GPU settings, with their
+# defaults (read from its parser on main): (option, dest, default).
+TODAYS_CONVERTER_ARGUMENTS = [
+    ('--output', 'output', None),
+    ('--force', 'force', False),
+    ('--fix-base', 'fix_base', False),
+    ('--wheel-mu', 'wheel_mu', 1.2),
+    ('--wheel-contact-offset', 'wheel_contact_offset', None),
+    ('--wheel-rest-offset', 'wheel_rest_offset', None),
+    ('--velocity-drive-joints', 'velocity_drive_joints', '_wheel_joint'),
+]
+TODAY_CONVERTER_CONFIG = {'headless': True}
+
+
+def conv(*argv, environ=None):
+    args = s.build_converter_parser().parse_args(list(argv))
+    return args, s.resolve_gpu(args, {} if environ is None else environ)
+
+
+def test_converter_todays_arguments_and_defaults_unchanged():
+    actions = {a.dest: a for a in s.build_converter_parser()._actions}
+    for option, dest, default in TODAYS_CONVERTER_ARGUMENTS:
+        assert actions[dest].option_strings == [option]
+        assert actions[dest].default == default, option
+    assert actions['xacro_args'].option_strings == [] and actions['xacro_args'].nargs == '*'
+    assert actions['xacro_args'].default is None
+
+
+def test_converter_todays_abbreviations_still_mean_the_same():
+    todays = [option for option, _, _ in TODAYS_CONVERTER_ARGUMENTS]
+    new = [o for a in s.build_converter_parser()._actions for o in a.option_strings
+           if o not in todays and o not in ('-h', '--help')]
+    assert sorted(new) == sorted(s.GPU_OPTIONS)
+    for option in todays:
+        for n in range(3, len(option)):
+            prefix = option[:n]
+            if [o for o in todays if o.startswith(prefix)] == [option]:
+                clashes = [o for o in new if o.startswith(prefix)]
+                assert not clashes, f'{prefix} meant {option}; now also {clashes}'
+    args = s.build_converter_parser().parse_args(['--fo', '--fi', '--out', 'x.usd'])
+    assert args.force and args.fix_base and args.output == 'x.usd'
+
+
+@pytest.mark.parametrize('argv, xacro_args', [
+    # how the tools call it
+    (('--force', '--output', 'x.usd', 'use_wheels:=true', 'fix_base_to_world:=false'),
+     ['use_wheels:=true', 'fix_base_to_world:=false']),
+    (('--force', 'add_gripper:=false'), ['add_gripper:=false']),
+    (('--fix-base',), None),
+    # the GPU options go with the other options, before or after the xacro arguments
+    (('--gpu', '0', '--restrict-cuda', '--force', '--output', 'x.usd', 'use_wheels:=true'),
+     ['use_wheels:=true']),
+    (('--force', 'use_wheels:=true', '--gpu', '0', '--restrict-cuda'), ['use_wheels:=true']),
+])
+def test_converter_xacro_arguments_and_options(argv, xacro_args):
+    args, _ = conv(*argv)
+    assert args.xacro_args == xacro_args
+
+
+def test_converter_xacro_arguments_stay_one_run():
+    # as before: options between two xacro arguments are not accepted
+    with pytest.raises(SystemExit):
+        s.build_converter_parser().parse_args(['a:=1', '--gpu', '0', 'b:=2'])
+
+
+@pytest.mark.parametrize('argv', [(), ('--force',), ('--force', 'use_wheels:=true')])
+def test_converter_config_without_gpu_setting_is_todays(argv):
+    args, gpu = conv(*argv, environ={'CUDA_VISIBLE_DEVICES': '3'})   # left alone without --gpu
+    assert not gpu.given and gpu.environment == {} and gpu.config == {}
+    config = s.converter_config(gpu)
+    assert config == TODAY_CONVERTER_CONFIG and list(config) == list(TODAY_CONVERTER_CONFIG)
+
+
+@pytest.mark.parametrize('argv', [
+    ('--gpu', '2'),
+    ('--gpu', '2', '--restrict-cuda'),
+    ('--gpu', '2', '--restrict-cuda', '--gpu-render', '0', '--gpu-physics', '1'),
+])
+def test_converter_gpu_mapping_is_the_bring_ups(argv):
+    _, gpu = conv(*argv)
+    _, bringup = parse('--headless', *argv)
+    assert gpu.given
+    assert gpu.environment == bringup.environment
+    assert gpu.config == bringup.config
+    assert s.converter_config(gpu) == {'headless': True, **bringup.config}
+    assert s.converter_line(gpu) == (
+        '[ranger_xarm_isaac] urdf_to_usd told to use: '
+        + s.confinement_line(*parse('--headless', *argv)).split('told to use: ')[1].split(
+            '; ROS domain')[0])
+
+
+@pytest.mark.parametrize('argv, environ', [
+    (('--restrict-cuda',), {}),
+    (('--gpu-render', '1'), {}),
+    (('--gpu-physics', '1'), {}),
+    (('--gpu', '1'), {'CUDA_VISIBLE_DEVICES': '1'}),
+    (('--gpu', '1', '--restrict-cuda'), {'CUDA_VISIBLE_DEVICES': '0'}),
+    (('--gpu', '1'), {'CUDA_DEVICE_ORDER': 'FASTEST_FIRST'}),
+])
+def test_converter_gpu_refusals_are_the_bring_ups(argv, environ):
+    with pytest.raises(s.SettingsError) as conv_exc:
+        conv(*argv, environ=environ)
+    with pytest.raises(s.SettingsError) as bring_exc:
+        parse(*argv, environ=environ)
+    assert str(conv_exc.value) == str(bring_exc.value)
+
+
+def test_converter_line():
+    _, gpu = conv('--gpu', '1', '--restrict-cuda')
+    assert s.converter_line(gpu) == (
+        '[ranger_xarm_isaac] urdf_to_usd told to use: GPU 1: render 1, physics 0, multi-GPU off, '
+        'max 1 GPU; CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1')
+
+
+@pytest.mark.parametrize('bringup_argv, converter_argv', [
+    ((), []),
+    (('--real-time-factor', '0.5', '--contacts-port', 'domain'), []),
+    (('--gpu', '1'), ['--gpu', '1']),
+    (('--gpu', '1', '--restrict-cuda', '--real-time-factor', '0.5'),
+     ['--gpu', '1', '--restrict-cuda']),
+    (('--gpu=1', '--restrict'), ['--gpu', '1', '--restrict-cuda']),       # forms the parser accepts
+    (('--gpu', '2', '--gpu-r', '0', '--gpu-p', '1'),
+     ['--gpu', '2', '--gpu-render', '0', '--gpu-physics', '1']),
+])
+def test_converter_gpu_argv_from_the_bring_ups_arguments(bringup_argv, converter_argv):
+    assert s.converter_gpu_argv(bringup_argv) == converter_argv
+    # and the converter accepts them and resolves them as the bring-up does
+    _, gpu = conv(*converter_argv)
+    _, bringup = parse(*bringup_argv)
+    assert (gpu.environment, gpu.config) == (bringup.environment, bringup.config)
+
+
+def test_gpu_argv_of_parsed_arguments():
+    # what the bring-up appends to its "generate the USD first" message
+    assert s.gpu_argv(parse('--headless')[0]) == []
+    assert s.gpu_argv(parse('--gpu', '3', '--restrict-cuda')[0]) == ['--gpu', '3', '--restrict-cuda']
+
+
+def test_converter_gpu_argv_refusals():
+    with pytest.raises(s.SettingsError):
+        s.converter_gpu_argv(['--restrict-cuda'])
+    with pytest.raises(SystemExit):
+        s.converter_gpu_argv(['--no-such-option'])
+
+
+@pytest.mark.parametrize('argv, rc, out, err', [
+    (['--headless', '--gpu=1', '--restrict', '--real-time-factor', '0.5'], 0,
+     '--gpu 1 --restrict-cuda\n', ''),
+    ([], 0, '\n', ''),
+    (['--restrict-cuda'], 2, '', 'ISAAC_ARGS: --restrict-cuda needs --gpu'),
+    (['--no-such-option'], 2, '', 'unrecognized arguments'),
+    (['--help'], 2, '', 'ISAAC_ARGS: --help is not a setting'),
+    (['-h'], 2, '', 'ISAAC_ARGS: --help is not a setting'),
+])
+def test_converter_gpu_args_command(argv, rc, out, err):
+    import subprocess
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts',
+                          'isaac_settings.py')
+    p = subprocess.run([sys.executable, script, 'converter-gpu-args', *argv],
+                       capture_output=True, text=True)
+    assert p.returncode == rc
+    assert p.stdout == out
+    assert err in p.stderr

@@ -67,10 +67,14 @@ except Exception as exc:
 
 usd_path = args.usd or os.path.join(isaac_share, 'usd', 'ranger_xarm.usd')
 if not os.path.exists(usd_path):
+    # With a GPU setting, the converter (it starts the simulator application
+    # too) is shown with the same one.
+    _conv_gpu = ''.join(' ' + a for a in isaac_settings.gpu_argv(args))
     sys.exit(
         f'no USD at {usd_path}\n'
         'Generate it first:\n'
         f'    $ISAACSIM_PYTHON_EXE {isaac_share}/../../lib/ranger_xarm_isaac/urdf_to_usd.py'
+        f'{_conv_gpu}'
     )
 
 # Before the simulator is imported: CUDA reads its device list once, when it
