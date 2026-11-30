@@ -94,7 +94,7 @@ def enable_livestream(app, address):
     version's standalone_examples/api/isaacsim.simulation_app/livestream.py
     names its own). The client connects to
     /app/livestream/publicEndpointAddress on the signalling port (TCP,
-    --stream-port, 49100 by default), video on a UDP port (47998 by
+    --livestream-port, 49100 by default), video on a UDP port (47998 by
     default). The extension also serves HTTP on 8011. No authentication:
     keep it on a private network or a VPN."""
     import carb.settings

@@ -95,7 +95,7 @@ def build_parser():
     ap.add_argument('--headless', action='store_true')
     ap.add_argument('--stream', action='store_true',
                     help='Headless, with the viewport streamed over WebRTC (Isaac Sim WebRTC '
-                         'Streaming Client; the signalling port (TCP, --stream-port) and the media '
+                         'Streaming Client; the signalling port (TCP, --livestream-port) and the media '
                          'port (UDP, 47998 by default) must reach this machine). For a remote '
                          'machine, e.g. over a VPN: run everything there, view the stream here. '
                          'No authentication: anyone who reaches the ports sees and drives the '
@@ -161,6 +161,9 @@ def build_parser():
                     help='after the first physics steps, print the wheel and steering '
                          'drive gains and effort limits PhysX actually runs with.')
 
+    # The names below share no prefix with an option that existed before them,
+    # so an abbreviation that worked then (argparse accepts unique prefixes,
+    # e.g. --phys for --physics-dt) still works (test_isaac_settings.py).
     shared = ap.add_argument_group(
         'on a machine shared with other people',
         'All off by default; see "On a machine shared with other people" in the README.')
@@ -170,12 +173,16 @@ def build_parser():
                              'GPU of the machine.')
     shared.add_argument('--restrict-cuda', action='store_true',
                         help='with --gpu: also hide every other GPU from CUDA '
-                             '(CUDA_VISIBLE_DEVICES) before the simulator starts. Physics then '
-                             'runs on CUDA device 0, the only one left; rendering stays on N.')
-    shared.add_argument('--render-gpu', type=_non_negative_int, default=None, metavar='K',
+                             '(CUDA_VISIBLE_DEVICES) before the simulator starts. Physics is '
+                             'then given CUDA device 0, the only one left, and rendering stays '
+                             'on N; that split is an assumption not yet checked on a machine '
+                             'with several GPUs (--gpu-render, --gpu-physics override it).')
+    shared.add_argument('--gpu-render', dest='render_gpu', type=_non_negative_int,
+                        default=None, metavar='K',
                         help='with --gpu: the render GPU index passed to Isaac Sim, if it is '
                              'not the one --gpu gives (N).')
-    shared.add_argument('--physics-gpu', type=_non_negative_int, default=None, metavar='K',
+    shared.add_argument('--gpu-physics', dest='physics_gpu', type=_non_negative_int,
+                        default=None, metavar='K',
                         help='with --gpu: the physics (CUDA) device index passed to Isaac Sim, '
                              'if it is not the one --gpu gives (N; 0 with --restrict-cuda).')
     shared.add_argument('--real-time-factor', type=_positive_float, default=None, metavar='F',
@@ -184,15 +191,19 @@ def build_parser():
                              'as it can, so its speed depends on how busy the machine is.')
     shared.add_argument('--lag-budget', type=_non_negative_float, default=None, metavar='S',
                         help='with --real-time-factor: how many seconds of lag behind the '
-                             'target are made up by running unpaced; more than that is dropped. '
+                             'target are made up by running unpaced; a lag that grows beyond '
+                             'that is dropped whole and pacing goes on from there. '
                              f'Default {LAG_BUDGET_DEFAULT:g}. 0 never runs faster than F, which '
                              'is what a person driving the robot in the loop needs.')
-    shared.add_argument('--stream-port', type=_port, default=STREAM_PORT_DEFAULT, metavar='P',
+    shared.add_argument('--livestream-port', dest='stream_port', type=_port,
+                        default=STREAM_PORT_DEFAULT, metavar='P',
                         help='with --stream: the signalling port (TCP).')
-    shared.add_argument('--stream-media-port', type=_port, default=None, metavar='P',
+    shared.add_argument('--livestream-media-port', dest='stream_media_port', type=_port,
+                        default=None, metavar='P',
                         help='with --stream: the media port (UDP). Default: the extension picks '
                              'one from 47998-48020.')
-    shared.add_argument('--stream-http-port', type=_port, default=None, metavar='P',
+    shared.add_argument('--livestream-http-port', dest='stream_http_port', type=_port,
+                        default=None, metavar='P',
                         help='with --stream: the port of the stream extension\'s HTTP service '
                              '(TCP, all interfaces). Default: 8011, or a random free one in '
                              '8000-8100 if that is taken.')
@@ -271,8 +282,8 @@ def resolve(args, environ):
 
     if args.gpu is None:
         for flag, value in (('--restrict-cuda', args.restrict_cuda),
-                            ('--render-gpu', args.render_gpu is not None),
-                            ('--physics-gpu', args.physics_gpu is not None)):
+                            ('--gpu-render', args.render_gpu is not None),
+                            ('--gpu-physics', args.physics_gpu is not None)):
             if value:
                 raise SettingsError(f'{flag} needs --gpu')
     else:
@@ -312,18 +323,18 @@ def resolve(args, environ):
     stream_given = (args.stream_port != STREAM_PORT_DEFAULT or args.stream_media_port is not None
                     or args.stream_http_port is not None)
     if stream_given and not args.stream:
-        raise SettingsError('--stream-port, --stream-media-port and --stream-http-port '
+        raise SettingsError('--livestream-port, --livestream-media-port and --livestream-http-port '
                             'need --stream')
     if args.stream:
         s.stream_settings['/app/livestream/port'] = args.stream_port
         s.stream_ports_to_check.append(
-            (args.stream_port, 'tcp', 'stream signalling', '--stream-port'))
+            (args.stream_port, 'tcp', 'stream signalling', '--livestream-port'))
         if args.stream_media_port is not None:
             p = args.stream_media_port
             s.stream_settings.update({'/app/livestream/fixedHostPort': p,
                                       '/app/livestream/minHostPort': p,
                                       '/app/livestream/maxHostPort': p})
-            s.stream_ports_to_check.append((p, 'udp', 'stream media', '--stream-media-port'))
+            s.stream_ports_to_check.append((p, 'udp', 'stream media', '--livestream-media-port'))
         if args.stream_http_port is not None:
             p = args.stream_http_port
             s.stream_settings.update({
@@ -331,10 +342,10 @@ def resolve(args, environ):
                 # otherwise the extension moves to a random port when P is taken
                 '/exts/omni.services.transport.server.http/allow_port_range': False})
             s.stream_ports_to_check.append((p, 'tcp', 'stream HTTP service',
-                                            '--stream-http-port'))
+                                            '--livestream-http-port'))
         tcp =[p for p, proto, _, _ in s.stream_ports_to_check if proto == 'tcp']
         if len(tcp) != len(set(tcp)):
-            raise SettingsError('--stream-port and --stream-http-port must differ')
+            raise SettingsError('--livestream-port and --livestream-http-port must differ')
     return s
 
 
@@ -465,7 +476,9 @@ class Pacer:
     lag_budget 0 nothing is ever made up.
 
     Simulated time going backwards (a reset) takes a new anchor and logs one
-    line. Every report_every seconds of wall-clock time one line reports the
+    line. Simulated time standing still (a pause) takes a new anchor
+    silently: a pause is not lag, and nothing is made up after it. Every
+    report_every seconds of wall-clock time one line reports the
     fraction achieved over that window and the running totals (fraction since
     the start, lag drops and dropped seconds in all), so the last such line
     is the summary when the process is stopped by a signal. close(), called
@@ -511,6 +524,14 @@ class Pacer:
                      f'to {sim_time:.3f} s; pacing from here')
             self._anchor(now, sim_time)
             self.last_sim = sim_time
+            return 0.0
+        if sim_time == self.last_sim:
+            # Simulated time stood still (the timeline is paused): pace from
+            # here, so the pause is neither lag nor a drop, and nothing is
+            # made up after it. The paused time still counts as wall-clock
+            # time in the fraction achieved.
+            self._anchor(now, sim_time)
+            self._maybe_report()
             return 0.0
         self.sim_total += sim_time - self.last_sim
         self.last_sim = sim_time

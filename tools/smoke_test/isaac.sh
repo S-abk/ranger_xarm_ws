@@ -53,10 +53,13 @@ echo "=== isaac: generating the wheeled USD"
     use_wheels:=true fix_base_to_world:=false wheels_command_interface:=velocity \
     > "$LOG_DIR/urdf_to_usd.log" 2>&1 && [ -f "$USD" ] || fail_setup "USD generation" "$LOG_DIR/urdf_to_usd.log"
 
-echo "=== isaac: isaac_bringup.py --headless $ISAAC_ARGS"
-# shellcheck disable=SC2086  # ISAAC_ARGS is split into arguments on purpose
+# Split on spaces into arguments, without file-name expansion.
+read -r -a ISAAC_ARGV <<< "$ISAAC_ARGS"
+read -r -a CONTROL_ARGV <<< "$CONTROL_ARGS"
+
+echo "=== isaac: isaac_bringup.py --headless ${ISAAC_ARGV[*]}"
 setsid "$ISAACSIM_PYTHON_EXE" "$P/lib/ranger_xarm_isaac/isaac_bringup.py" --headless --usd "$USD" \
-    $ISAAC_ARGS > "$LOG_DIR/isaac.log" 2>&1 &
+    "${ISAAC_ARGV[@]}" > "$LOG_DIR/isaac.log" 2>&1 &
 IG=$!
 up=
 for i in $(seq 1 150); do
@@ -67,9 +70,8 @@ done
 [ -n "$up" ] || fail_setup "Isaac never published /clock" "$LOG_DIR/isaac.log"
 echo "Isaac publishing /clock"
 
-echo "=== isaac: control.launch.py drive_base:=true $CONTROL_ARGS"
-# shellcheck disable=SC2086  # CONTROL_ARGS likewise
-setsid ros2 launch ranger_xarm_isaac control.launch.py drive_base:=true $CONTROL_ARGS \
+echo "=== isaac: control.launch.py drive_base:=true ${CONTROL_ARGV[*]}"
+setsid ros2 launch ranger_xarm_isaac control.launch.py drive_base:=true "${CONTROL_ARGV[@]}" \
     > "$LOG_DIR/control.log" 2>&1 &
 CG=$!
 up=

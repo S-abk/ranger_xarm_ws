@@ -69,6 +69,24 @@ def test_todays_values_still_parse():
     assert args.physics_dt == 0.001 and args.wheel_mu == 1.2
 
 
+def test_todays_abbreviations_still_mean_the_same():
+    # argparse accepts any prefix that names one option only. Every prefix that
+    # named one of today's options must still name it: no new option may start
+    # with it.
+    todays = [option for option, _, _ in TODAYS_ARGUMENTS]
+    new = [o for a in s.build_parser()._actions for o in a.option_strings
+           if o not in todays and o not in ('-h', '--help')]
+    assert new
+    for option in todays:
+        for n in range(3, len(option)):
+            prefix = option[:n]
+            if [o for o in todays if o.startswith(prefix)] == [option]:
+                clashes = [o for o in new if o.startswith(prefix)]
+                assert not clashes, f'{prefix} meant {option}; now also {clashes}'
+    args = s.build_parser().parse_args(['--phys', '0.001', '--stream-', 'host'])
+    assert args.physics_dt == 0.001 and args.stream_address == 'host'
+
+
 @pytest.mark.parametrize('argv, today', [
     ((), TODAY_GUI),
     (('--headless',), TODAY_HEADLESS),
@@ -96,7 +114,7 @@ def test_nothing_else_changes_without_new_settings(argv):
 def test_default_stream_ports_and_line():
     args, shared = parse('--stream')
     assert shared.stream_settings == {'/app/livestream/port': 49100}
-    assert shared.stream_ports_to_check == [(49100, 'tcp', 'stream signalling', '--stream-port')]
+    assert shared.stream_ports_to_check == [(49100, 'tcp', 'stream signalling', '--livestream-port')]
     assert 'extra_args' not in s.launch_config(args, shared)
     # what the bring-up printed before
     assert s.stream_line(None, args) == \
@@ -126,7 +144,7 @@ def test_gpu_with_restriction():
 
 
 def test_gpu_overrides():
-    _, shared = parse('--gpu', '2', '--restrict-cuda', '--render-gpu', '0', '--physics-gpu', '1')
+    _, shared = parse('--gpu', '2', '--restrict-cuda', '--gpu-render', '0', '--gpu-physics', '1')
     assert (shared.render_gpu, shared.physics_gpu) == (0, 1)
     assert shared.config['active_gpu'] == 0 and shared.config['physics_gpu'] == 1
 
@@ -139,8 +157,8 @@ def test_gpu_accepts_matching_restriction_already_set():
 
 @pytest.mark.parametrize('argv, environ, words', [
     (('--restrict-cuda',), {}, '--restrict-cuda needs --gpu'),
-    (('--render-gpu', '1'), {}, '--render-gpu needs --gpu'),
-    (('--physics-gpu', '1'), {}, '--physics-gpu needs --gpu'),
+    (('--gpu-render', '1'), {}, '--gpu-render needs --gpu'),
+    (('--gpu-physics', '1'), {}, '--gpu-physics needs --gpu'),
     (('--gpu', '1'), {'CUDA_VISIBLE_DEVICES': '1'}, 'CUDA_VISIBLE_DEVICES=1 is already set'),
     (('--gpu', '1', '--restrict-cuda'), {'CUDA_VISIBLE_DEVICES': '0'},
      'CUDA_VISIBLE_DEVICES=0 is already set'),
@@ -151,7 +169,7 @@ def test_gpu_refusals(argv, environ, words):
         parse(*argv, environ=environ)
 
 
-@pytest.mark.parametrize('argv', [('--gpu', '-1'), ('--render-gpu', '-2'), ('--gpu', 'x')])
+@pytest.mark.parametrize('argv', [('--gpu', '-1'), ('--gpu-render', '-2'), ('--gpu', 'x')])
 def test_gpu_bad_values_rejected_by_parser(argv):
     with pytest.raises(SystemExit):
         s.build_parser().parse_args(list(argv))
@@ -317,6 +335,29 @@ def test_sim_time_going_back_takes_new_anchor_and_says_so():
     assert p.after_step(0.01) == pytest.approx(0.009)
 
 
+def test_pause_is_not_lag_and_is_not_made_up():
+    clock, logs = FakeClock(), []
+    p = s.Pacer(1.0, 1.0, clock, clock.sleep, log=logs.append, report_every=100.0)
+    p.after_step(0.0)
+    sim = 0.0
+    for _ in range(64):                               # 1 s on schedule
+        clock.t += 0.001
+        sim += 1 / 64
+        p.after_step(sim)
+    for _ in range(300):                              # paused: steps, sim time stands still
+        clock.t += 0.01
+        assert p.after_step(sim) == 0.0
+    assert p.drops == 0 and p.dropped == 0.0
+    resumed = clock.t
+    for _ in range(64):                               # resumed: paced from the resume, no burst
+        clock.t += 0.001
+        sim += 1 / 64
+        p.after_step(sim)
+        assert sim - 1.0 <= 1.0 * (clock.t - resumed) + 1e-9
+    assert clock.t - resumed == pytest.approx(1.0, abs=1e-9)
+    assert p.drops == 0 and logs == []
+
+
 def test_pacer_rejects_bad_values():
     clock = FakeClock()
     with pytest.raises(ValueError):
@@ -384,13 +425,13 @@ def test_contacts_domain_never_reaches_the_stream_range():
 
 
 def test_stream_ports_set():
-    args, shared = parse('--stream', '--stream-port', '49200', '--stream-media-port', '48100',
-                         '--stream-http-port', '8111')
+    args, shared = parse('--stream', '--livestream-port', '49200', '--livestream-media-port', '48100',
+                         '--livestream-http-port', '8111')
     assert shared.given
     assert shared.stream_ports_to_check == [
-        (49200, 'tcp', 'stream signalling', '--stream-port'),
-        (48100, 'udp', 'stream media', '--stream-media-port'),
-        (8111, 'tcp', 'stream HTTP service', '--stream-http-port')]
+        (49200, 'tcp', 'stream signalling', '--livestream-port'),
+        (48100, 'udp', 'stream media', '--livestream-media-port'),
+        (8111, 'tcp', 'stream HTTP service', '--livestream-http-port')]
     config = s.launch_config(args, shared)
     assert config['extra_args'] == [
         '--/app/livestream/port=49200',
@@ -405,16 +446,16 @@ def test_stream_ports_set():
 
 
 @pytest.mark.parametrize('argv, words', [
-    (('--stream-port', '49200'), 'need --stream'),
-    (('--stream-media-port', '48100'), 'need --stream'),
-    (('--stream', '--stream-port', '8111', '--stream-http-port', '8111'), 'must differ'),
+    (('--livestream-port', '49200'), 'need --stream'),
+    (('--livestream-media-port', '48100'), 'need --stream'),
+    (('--stream', '--livestream-port', '8111', '--livestream-http-port', '8111'), 'must differ'),
 ])
 def test_stream_refusals(argv, words):
     with pytest.raises(s.SettingsError, match=words):
         parse(*argv)
 
 
-@pytest.mark.parametrize('argv', [('--stream-port', '0'), ('--stream-port', '65536'),
+@pytest.mark.parametrize('argv', [('--livestream-port', '0'), ('--livestream-port', '65536'),
                                   ('--contacts-port', 'x')])
 def test_port_bad_values_rejected_by_parser(argv):
     with pytest.raises(SystemExit):

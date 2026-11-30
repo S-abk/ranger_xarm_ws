@@ -48,7 +48,9 @@ ISAAC_ARGS="--gpu <N> --restrict-cuda --contacts-port domain" \
 CONTROL_ARGS="contacts_port:=domain" tools/smoke_test/isaac.sh
 ```
 
-The script stops the ROS daemon at the end only if it started it.
+At the end the script stops the ROS daemon only if none was running on its
+domain when it started. `ISAAC_ARGS` and `CONTROL_ARGS` are split on spaces,
+without file-name expansion.
 
 The real-time factor depends on the machine and is information, not a pass
 criterion. Measured values:

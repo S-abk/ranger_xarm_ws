@@ -53,7 +53,7 @@ $ISAACSIM_PYTHON_EXE $P/lib/ranger_xarm_isaac/isaac_bringup.py --stream   # plus
 WebRTC (`omni.services.livestream.nvcf` in Isaac Sim 5.1; the extension name
 is version specific). Connect with NVIDIA's *Isaac Sim WebRTC Streaming
 Client* (the 1.1.x AppImage for 5.1) to `ISAACSIM_STREAM_ADDRESS`. It needs
-TCP 49100 (signalling, `--stream-port`) and UDP 47998 (video) to reach the
+TCP 49100 (signalling, `--livestream-port`) and UDP 47998 (video) to reach the
 remote machine. There is no authentication, so keep it on the VPN. If the
 signalling port is already taken, the bring-up ends with a message naming it.
 
@@ -88,9 +88,11 @@ with the GPU indices it passed, the CUDA variables it set, the domain, the
 ports and the pace.
 
 **Memory.** Measured on one machine (a laptop, Isaac Sim 5.1, the Isaac smoke
-test with every sensor on): the processes of one stack peaked at 10.3 GiB on
-the first simulator start of a session and at 4.4 to 4.5 GiB on the starts
-after it, so allow well over 8 GB per person.
+test with every sensor on): the processes of one stack together peaked at
+10.3 GiB in the earliest of three runs in one session and at 4.4 and 4.5 GiB
+in the two after it (the difference is not explained); an attempt under an
+8 GB limit before them was stopped by that limit while the simulator was
+still starting. Allow well over 8 GB per person.
 
 **The GPU.** `--gpu N`, with N as `nvidia-smi` numbers the GPUs, passes Isaac
 Sim's `active_gpu` and `physics_gpu` as N, `multi_gpu` false and
@@ -102,16 +104,20 @@ sees GPU N only. CUDA then calls it device 0, so physics is given 0, while
 rendering is still given N, because Isaac Sim's documentation numbers the
 render GPU as `nvidia-smi` does. That split is an assumption, not yet
 checked on a machine with several GPUs. If the check below shows the load
-elsewhere, `--render-gpu` and `--physics-gpu` set the two indices directly.
+elsewhere, `--gpu-render` and `--gpu-physics` set the two indices directly.
 Even with the restriction, a small graphics allocation may remain on the
 other GPUs (not measured here). The bring-up refuses `--gpu` when
 `CUDA_VISIBLE_DEVICES` or `CUDA_DEVICE_ORDER` is already set to something
 else.
 
-**Checking that it held.** While it runs, with `PID` the simulator's
-process ID:
+**Checking that it held.** While it runs, with `PID` the process ID of the
+simulator's Python. That is not the PID of `python.sh`, which starts Python
+as a child: with the wrong one the check below prints nothing, which looks
+like success.
 
 ```bash
+pgrep -u "$USER" -a -f isaac_bringup.py   # two lines: python.sh, and its child .../kit/python/bin/python3
+PID=<the python3 one>
 nvidia-smi --query-compute-apps=pid,gpu_bus_id,used_memory --format=csv,noheader | grep "^$PID,"
 nvidia-smi | grep "$PID"     # the process table, graphics (type G) use included
 ```
@@ -137,18 +143,23 @@ exits with a message naming the port if it is taken.
 
 **The stream.** It has no authentication: anyone who can reach its ports
 sees the viewport and can work the UI, and on a shared machine that
-includes everyone else on it. Its ports are `--stream-port` (TCP,
-signalling, default 49100), `--stream-media-port` (UDP, video, by default
-one of 47998-48020) and `--stream-http-port` (TCP, an HTTP service the
+includes everyone else on it. Its ports are `--livestream-port` (TCP,
+signalling, default 49100), `--livestream-media-port` (UDP, video, by default
+one of 47998-48020) and `--livestream-http-port` (TCP, an HTTP service the
 stream extension serves on all interfaces, by default 8011 or, if that is
 taken, a random free one in 8000-8100). As found with Isaac Sim 5.1 on one
 machine, with no client connected: the signalling port and the HTTP service
 listen on all interfaces (0.0.0.0), on the ports given; the media port was
-not open while no client was connected, so whether `--stream-media-port`
+not open while no client was connected, so whether `--livestream-media-port`
 holds is not yet checked. Two people streaming at once need different
 ports. Every port given is tried before the simulator starts, and so is the
 signalling port when it is left at its default; one that is taken ends the
 bring-up with a message naming it.
+
+**Other ports.** Seen on one machine, with and without these settings:
+besides its ROS 2 ports, the simulator binds UDP 7000 (in some runs 7002 as
+well) on all interfaces. What opens them, and whether two stacks on one
+machine clash on them, is not yet known.
 
 **Pacing.** Without `--real-time-factor` the simulator runs as fast as it
 can, so how much simulated time passes per second, and with it how many
@@ -162,9 +173,11 @@ manages running free. Every 10 s it prints the fraction achieved over those
 
 so the last such line is the summary when the simulator is stopped by a
 signal (Ctrl-C, or the smoke test stopping it). A `pace total` line follows
-only when the simulator closes normally. When the loop falls behind, up to `--lag-budget`
-seconds (default 1) are made up by running unpaced; more than that is
-dropped and counted. While it makes up, the simulation runs faster than F.
+only when the simulator closes normally. When the loop falls behind by up
+to `--lag-budget` seconds (default 1), it makes the lag up by running
+unpaced; a lag that grows beyond the budget is dropped whole (counted, and
+pacing goes on from there). While it makes up, the simulation runs faster
+than F. A pause of the simulation is neither lag nor a drop.
 With a person driving the robot in the loop that shows as the robot running
 ahead, so use a small budget there, or `--lag-budget 0`, which never makes
 anything up. If simulated time goes back (a reset), pacing starts again

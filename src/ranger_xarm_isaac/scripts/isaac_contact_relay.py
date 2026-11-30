@@ -38,9 +38,10 @@ class ContactRelay(Node):
         except OSError as exc:
             self.sock.close()
             raise PortBusy(
-                f'udp 127.0.0.1:{port} cannot be used ({exc.strerror}); another relay or '
-                'program holds it. Choose another with contacts_port:=<port> here and the '
-                'same --contacts-port for isaac_bringup.py (or "domain" for both).')
+                f'udp 127.0.0.1:{port} cannot be used ({exc.strerror}). If it is in use '
+                '(another relay or program holds it), choose another with '
+                'contacts_port:=<port> here and the same --contacts-port for '
+                'isaac_bringup.py (or "domain" for both).')
         self.sock.setblocking(False)
         self.touching = set()
         self.create_timer(0.005, self._poll)
