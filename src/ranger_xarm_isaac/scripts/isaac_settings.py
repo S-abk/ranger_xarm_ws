@@ -466,7 +466,10 @@ class Pacer:
 
     Simulated time going backwards (a reset) takes a new anchor and logs one
     line. Every report_every seconds of wall-clock time one line reports the
-    fraction achieved over that window; close() logs the total.
+    fraction achieved over that window and the running totals (fraction since
+    the start, lag drops and dropped seconds in all), so the last such line
+    is the summary when the process is stopped by a signal. close(), called
+    when the simulator closes normally, logs the total once more.
     """
 
     def __init__(self, factor, lag_budget, clock, sleep, log=print,
@@ -487,9 +490,8 @@ class Pacer:
         self.drops = 0
         self.dropped = 0.0
         self.start_wall = None
-        self.start_sim = None
         self.sim_total = 0.0          # simulated seconds paced, over all anchors
-        self._window = None           # (wall, sim_total, drops, dropped) at its start
+        self._window = None           # (wall, sim_total) at the window's start
 
     def _anchor(self, wall, sim):
         self.anchor_wall = wall
@@ -502,7 +504,7 @@ class Pacer:
             self._anchor(now, sim_time)
             self.last_sim = sim_time
             self.start_wall = now
-            self._window = (now, 0.0, 0, 0.0)
+            self._window = (now, 0.0)
             return 0.0
         if sim_time < self.last_sim:
             self.log(f'{PREFIX} pace: simulated time went back from {self.last_sim:.3f} s '
@@ -527,12 +529,16 @@ class Pacer:
 
     def _maybe_report(self):
         now = self.clock()
-        w_wall, w_sim, w_drops, w_dropped = self._window
+        w_wall, w_sim = self._window
         if now - w_wall < self.report_every:
             return
-        self.log(self._line('pace', now - w_wall, self.sim_total - w_sim,
-                            self.drops - w_drops, self.dropped - w_dropped))
-        self._window = (now, self.sim_total, self.drops, self.dropped)
+        window = (self.sim_total - w_sim) / (now - w_wall)
+        total_wall = now - self.start_wall
+        total = self.sim_total / total_wall if total_wall > 0 else 0.0
+        self.log(f'{PREFIX} pace: target {self.factor:.2f}, achieved {window:.2f} over the '
+                 f'last {now - w_wall:.1f} s; since start {total:.2f} over {total_wall:.1f} s, '
+                 f'lag drops {self.drops} ({self.dropped:.2f} s dropped) in all')
+        self._window = (now, self.sim_total)
 
     def _line(self, label, wall, sim, drops, dropped):
         achieved = sim / wall if wall > 0 else 0.0

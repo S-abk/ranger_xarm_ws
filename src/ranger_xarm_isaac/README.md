@@ -87,6 +87,11 @@ Given any of these settings, the bring-up prints one line, `told to use: ...`,
 with the GPU indices it passed, the CUDA variables it set, the domain, the
 ports and the pace.
 
+**Memory.** Measured on one machine (a laptop, Isaac Sim 5.1, the Isaac smoke
+test with every sensor on): the processes of one stack peaked at 10.3 GiB on
+the first simulator start of a session and at 4.4 to 4.5 GiB on the starts
+after it, so allow well over 8 GB per person.
+
 **The GPU.** `--gpu N`, with N as `nvidia-smi` numbers the GPUs, passes Isaac
 Sim's `active_gpu` and `physics_gpu` as N, `multi_gpu` false and
 `max_gpu_count` 1, and sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` so that CUDA
@@ -136,18 +141,28 @@ includes everyone else on it. Its ports are `--stream-port` (TCP,
 signalling, default 49100), `--stream-media-port` (UDP, video, by default
 one of 47998-48020) and `--stream-http-port` (TCP, an HTTP service the
 stream extension serves on all interfaces, by default 8011 or, if that is
-taken, a random free one in 8000-8100). Two people streaming at once need
-different ports. Every port given is tried before the simulator starts; one
-that is taken ends the bring-up with a message naming it.
+taken, a random free one in 8000-8100). As found with Isaac Sim 5.1 on one
+machine, with no client connected: the signalling port and the HTTP service
+listen on all interfaces (0.0.0.0), on the ports given; the media port was
+not open while no client was connected, so whether `--stream-media-port`
+holds is not yet checked. Two people streaming at once need different
+ports. Every port given is tried before the simulator starts, and so is the
+signalling port when it is left at its default; one that is taken ends the
+bring-up with a message naming it.
 
 **Pacing.** Without `--real-time-factor` the simulator runs as fast as it
 can, so how much simulated time passes per second, and with it how many
 control cycles fit in a simulated second, depends on the machine and on how
 busy it is. `--real-time-factor F` sleeps after each step so that simulated
 time never gets ahead of F times real time; pick F below what the machine
-manages running free. Every 10 s it prints
-`pace: target 0.50, achieved 0.50 over 10.0 s, lag drops 0 (0.00 s dropped)`,
-and a total at exit. When the loop falls behind, up to `--lag-budget`
+manages running free. Every 10 s it prints the fraction achieved over those
+10 s and the running totals:
+
+    pace: target 0.50, achieved 0.50 over the last 10.0 s; since start 0.50 over 120.0 s, lag drops 0 (0.00 s dropped) in all
+
+so the last such line is the summary when the simulator is stopped by a
+signal (Ctrl-C, or the smoke test stopping it). A `pace total` line follows
+only when the simulator closes normally. When the loop falls behind, up to `--lag-budget`
 seconds (default 1) are made up by running unpaced; more than that is
 dropped and counted. While it makes up, the simulation runs faster than F.
 With a person driving the robot in the loop that shows as the robot running

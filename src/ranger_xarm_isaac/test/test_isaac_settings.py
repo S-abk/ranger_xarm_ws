@@ -267,20 +267,38 @@ def test_report_lines_and_summary():
     p = s.Pacer(0.5, 1.0, clock, clock.sleep, log=logs.append, report_every=10.0)
     run(p, clock, [0.001] * 640, 1 / 64)              # 10 s of sim -> 20 s of wall
     assert logs == [
-        '[ranger_xarm_isaac] pace: target 0.50, achieved 0.50 over 10.0 s, '
-        'lag drops 0 (0.00 s dropped)',
-        '[ranger_xarm_isaac] pace: target 0.50, achieved 0.50 over 10.0 s, '
-        'lag drops 0 (0.00 s dropped)']
+        '[ranger_xarm_isaac] pace: target 0.50, achieved 0.50 over the last 10.0 s; '
+        'since start 0.50 over 10.0 s, lag drops 0 (0.00 s dropped) in all',
+        '[ranger_xarm_isaac] pace: target 0.50, achieved 0.50 over the last 10.0 s; '
+        'since start 0.50 over 20.0 s, lag drops 0 (0.00 s dropped) in all']
     p.close()
     assert logs[-1] == ('[ranger_xarm_isaac] pace total: target 0.50, achieved 0.50 over '
                         '20.0 s, lag drops 0 (0.00 s dropped), lag budget 1 s')
+
+
+def test_last_periodic_line_carries_the_totals():
+    # Stopped by a signal, close() never runs: the last periodic line must be the summary.
+    clock, logs = FakeClock(), []
+    p = s.Pacer(1.0, 1.0, clock, clock.sleep, log=logs.append, report_every=10.0)
+    # Steps of 1/64 s (exact in binary). 10 s on schedule, then a 3 s stall
+    # (2.984375 s behind: dropped), then on schedule again until 20 s of wall.
+    run(p, clock, [0.001] * 640 + [3.0] + [0.001] * 448, 1 / 64)
+    assert clock.t - 100.0 == pytest.approx(20.0, abs=1e-9)
+    assert logs == [
+        '[ranger_xarm_isaac] pace: target 1.00, achieved 1.00 over the last 10.0 s; '
+        'since start 1.00 over 10.0 s, lag drops 0 (0.00 s dropped) in all',
+        '[ranger_xarm_isaac] pace: target 1.00, achieved 0.70 over the last 10.0 s; '
+        'since start 0.85 over 20.0 s, lag drops 1 (2.98 s dropped) in all']
+    # the same totals close() would give
+    assert 'achieved 0.85 over 20.0 s, lag drops 1 (2.98 s dropped)' in p.summary()
 
 
 def test_report_shows_a_slow_machine():
     clock, logs = FakeClock(), []
     p = s.Pacer(1.0, 1.0, clock, clock.sleep, log=logs.append, report_every=10.0)
     run(p, clock, [0.02] * 600, 0.01)                 # can only manage half
-    assert logs[0].startswith('[ranger_xarm_isaac] pace: target 1.00, achieved 0.50 over 10.0 s')
+    assert logs[0].startswith('[ranger_xarm_isaac] pace: target 1.00, achieved 0.50 over the '
+                              'last 10.0 s; since start 0.50')
     assert p.drops >= 1
 
 
