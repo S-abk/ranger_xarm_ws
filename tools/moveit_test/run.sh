@@ -7,6 +7,10 @@
 #
 # Needs the workspace built (colcon build --packages-up-to ranger_xarm_gazebo
 # ranger_xarm_isaac); isaac also needs ISAACSIM_PYTHON_EXE (top-level README).
+# isaac: ISAAC_ARGS (empty by default) go to isaac_bringup.py, e.g. the GPU
+# settings for a machine shared with other people (--gpu N --restrict-cuda,
+# src/ranger_xarm_isaac/README.md); its GPU settings go to the USD converter
+# as well, which starts the simulator application too.
 # Runs on its own ROS domain (MOVEIT_TEST_DOMAIN_ID, default 43) with discovery
 # kept to this machine, and gz on its own partition. Logs and results go to
 # $LOG_DIR (default: a fresh temporary directory, printed at the end).
@@ -65,12 +69,19 @@ else
   export FASTRTPS_DEFAULT_PROFILES_FILE=$(ros2 pkg prefix ranger_xarm_bringup)/share/ranger_xarm_bringup/config/fastdds_large_shm.xml
   P=$(ros2 pkg prefix ranger_xarm_isaac)
   USD=$LOG_DIR/usd/ranger_xarm.usd   # generated here, so the one in install/ is left alone
-  echo "=== isaac: generating the USD (arm welded to the world)"
-  "$ISAACSIM_PYTHON_EXE" "$P/lib/ranger_xarm_isaac/urdf_to_usd.py" --force --output "$USD" \
+  # Split on spaces into arguments, without file-name expansion. The converter
+  # gets the GPU settings found in them, read by the bring-up's own parser.
+  read -r -a ISAAC_ARGV <<< "$ISAAC_ARGS"
+  CONV_GPU=$(python3 "$P/lib/ranger_xarm_isaac/isaac_settings.py" converter-gpu-args "${ISAAC_ARGV[@]}") \
+      || { echo "FAIL  ISAAC_ARGS refused (see above)"; exit 2; }
+  read -r -a CONV_GPU_ARGV <<< "$CONV_GPU"
+  echo "=== isaac: generating the USD (arm welded to the world) ${CONV_GPU_ARGV[*]}"
+  "$ISAACSIM_PYTHON_EXE" "$P/lib/ranger_xarm_isaac/urdf_to_usd.py" "${CONV_GPU_ARGV[@]}" --force --output "$USD" \
       > "$LOG_DIR/urdf_to_usd.log" 2>&1 && [ -f "$USD" ] \
       || { echo "FAIL  USD generation; tail of $LOG_DIR/urdf_to_usd.log:"; tail -20 "$LOG_DIR/urdf_to_usd.log"; exit 2; }
-  echo "=== isaac: isaac_bringup.py --headless"
-  start isaac.log "$ISAACSIM_PYTHON_EXE" "$P/lib/ranger_xarm_isaac/isaac_bringup.py" --headless --usd "$USD"
+  echo "=== isaac: isaac_bringup.py --headless ${ISAAC_ARGV[*]}"
+  start isaac.log "$ISAACSIM_PYTHON_EXE" "$P/lib/ranger_xarm_isaac/isaac_bringup.py" --headless --usd "$USD" \
+      "${ISAAC_ARGV[@]}"
   wait_for 300 "Isaac publishing /clock" isaac.log "timeout 5 ros2 topic echo --once /clock"
   start control.log ros2 launch ranger_xarm_isaac control.launch.py
   wait_for 180 "controllers active" control.log "$READY"

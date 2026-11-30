@@ -11,6 +11,12 @@ tools/moveit_test/run.sh            # Gazebo (default)
 tools/moveit_test/run.sh isaac      # Isaac Sim; needs ISAACSIM_PYTHON_EXE (top-level README)
 ```
 
+For Isaac, `ISAAC_ARGS` (empty by default) are added to the
+`isaac_bringup.py` command line, split on spaces, e.g.
+`ISAAC_ARGS="--gpu N --restrict-cuda"` on a machine shared with other people
+(see `src/ranger_xarm_isaac/README.md`). The GPU settings among them go to
+the USD converter too, which starts the simulator application as well.
+
 `run.sh` starts these, then runs `moveit_test.py`:
 
 - the simulator with the arm welded to the world;
