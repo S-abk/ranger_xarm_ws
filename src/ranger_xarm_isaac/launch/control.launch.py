@@ -18,10 +18,11 @@ uf_robot_hardware/UFRobotSystemHardware, and here it is
 joint_state_topic_hardware_interface/JointStateTopicSystem, which
 exchanges joint states and commands with Isaac over two topics.
 """
+import importlib.util
 import os
 
 import yaml
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction, RegisterEventHandler
 from launch.event_handlers import OnProcessExit
@@ -43,6 +44,21 @@ def serialise(actions):
             for prev, nxt in zip(actions, actions[1:])]
 
 
+def contacts_port(value):
+    """The relay's UDP port for contacts_port:=, by the same rule as
+    isaac_bringup.py's --contacts-port (isaac_settings.contacts_port): a
+    number as given, or "domain" for 47811 + ROS_DOMAIN_ID."""
+    path = os.path.join(get_package_prefix('ranger_xarm_isaac'), 'lib',
+                        'ranger_xarm_isaac', 'isaac_settings.py')
+    spec = importlib.util.spec_from_file_location('isaac_settings', path)
+    settings = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(settings)
+    try:
+        return settings.contacts_port(value, os.environ)
+    except settings.SettingsError as exc:
+        raise RuntimeError(f'contacts_port:={value}: {exc}') from None
+
+
 def launch_setup(context, *args, **kwargs):
     from uf_ros_lib.uf_robot_utils import generate_ros2_control_params_temp_file
 
@@ -50,6 +66,7 @@ def launch_setup(context, *args, **kwargs):
     drive_base = LaunchConfiguration('drive_base').perform(context).lower() in ('true', '1', 'yes')
     use_suspension = LaunchConfiguration('use_suspension').perform(context)
     odom_tf = LaunchConfiguration('odom_tf').perform(context).lower() in ('true', '1', 'yes')
+    contacts_udp_port = contacts_port(LaunchConfiguration('contacts_port').perform(context))
     prefix = 'xarm_'
 
     # Reuse xarm's own controller yaml rewriter, exactly as the gz launch
@@ -196,7 +213,7 @@ def launch_setup(context, *args, **kwargs):
     # isaac_bringup.py sends over UDP (see isaac_contacts.py).
     contact_relay = Node(
         package='ranger_xarm_isaac', executable='isaac_contact_relay.py',
-        output='screen', parameters=[{'use_sim_time': True}],
+        output='screen', parameters=[{'use_sim_time': True, 'port': contacts_udp_port}],
     )
 
     jsb = spawner('joint_state_broadcaster')
@@ -279,5 +296,11 @@ def generate_launch_description():
                                           'Two publishers on one edge is not '
                                           'reported as an error; TF simply '
                                           'returns whichever arrived last.'),
+        DeclareLaunchArgument('contacts_port', default_value='47811',
+                              description='UDP port of the collision ground truth from '
+                                          'isaac_bringup.py; must match its --contacts-port. '
+                                          '"domain": 47811 + ROS_DOMAIN_ID (domains 0-101; '
+                                          '47811 with no domain set), for stacks side by '
+                                          'side on one machine.'),
         OpaqueFunction(function=launch_setup),
     ])

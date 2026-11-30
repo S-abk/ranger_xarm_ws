@@ -11,19 +11,36 @@ launch output without anything subscribed.
 """
 import json
 import socket
+import sys
 
 import rclpy
+from rclpy.logging import get_logger
 from rclpy.node import Node
 from std_msgs.msg import String
+
+from isaac_settings import CONTACTS_PORT_DEFAULT
+
+
+class PortBusy(Exception):
+    pass
 
 
 class ContactRelay(Node):
     def __init__(self):
         super().__init__('isaac_contact_relay')
-        port = self.declare_parameter('port', 47811).value
+        # control.launch.py contacts_port:=, which must match the bring-up's
+        # --contacts-port.
+        port = self.declare_parameter('port', CONTACTS_PORT_DEFAULT).value
         self.pub = self.create_publisher(String, 'ground_truth/contacts', 50)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.bind(('127.0.0.1', port))
+        try:
+            self.sock.bind(('127.0.0.1', port))
+        except OSError as exc:
+            self.sock.close()
+            raise PortBusy(
+                f'udp 127.0.0.1:{port} cannot be used ({exc.strerror}); another relay or '
+                'program holds it. Choose another with contacts_port:=<port> here and the '
+                'same --contacts-port for isaac_bringup.py (or "domain" for both).')
         self.sock.setblocking(False)
         self.touching = set()
         self.create_timer(0.005, self._poll)
@@ -53,7 +70,12 @@ class ContactRelay(Node):
 
 def main():
     rclpy.init()
-    node = ContactRelay()
+    try:
+        node = ContactRelay()
+    except PortBusy as exc:
+        get_logger('isaac_contact_relay').error(str(exc))
+        rclpy.try_shutdown()
+        sys.exit(1)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
