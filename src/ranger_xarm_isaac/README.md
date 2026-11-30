@@ -101,9 +101,10 @@ numbers the GPUs as `nvidia-smi` does (its own default order is fastest
 first). CUDA may still open a context on every other GPU. `--restrict-cuda`
 also sets `CUDA_VISIBLE_DEVICES=N` before the simulator starts, so that CUDA
 sees GPU N only. CUDA then calls it device 0, so physics is given 0, while
-rendering is still given N, because Isaac Sim's documentation numbers the
-render GPU as `nvidia-smi` does. That split is an assumption, not yet
-checked on a machine with several GPUs. If the check below shows the load
+rendering is still given N, on the reading that Isaac Sim numbers its render
+GPU (`/renderer/activeGpu`, see its installation FAQ) as `nvidia-smi` does
+and not as CUDA does. That split is an assumption, not yet checked on a
+machine with several GPUs. If the check below shows the load
 elsewhere, `--gpu-render` and `--gpu-physics` set the two indices directly.
 Even with the restriction, a small graphics allocation may remain on the
 other GPUs (not measured here). The bring-up refuses `--gpu` when
