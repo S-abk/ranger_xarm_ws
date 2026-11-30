@@ -3,7 +3,7 @@
   <name>ranger_xarm_moveit_config</name>
   <version>0.7.0</version>
   <description>MoveIt 2 Jazzy planning configuration for the Ranger Mini V3 + xArm6 combined robot.</description>
-  <maintainer email="maintainer@example.com">Maintainer</maintainer>
+  <maintainer email="117982032+S-abk@users.noreply.github.com">Maintainer</maintainer>
   <license>BSD-3-Clause</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
