@@ -72,6 +72,12 @@ ports, and the contacts go to UDP 47811. On a machine with several GPUs that
 other people use too, these settings keep it to your share. All of them are
 off by default; without them nothing changes.
 
+The form for a shared machine is `--gpu N --restrict-cuda`, the two
+together, on one GPU N. Nothing here needs more than one GPU per person.
+Seen once on one machine: two stacks of one account started at the same
+moment both stopped making progress while generating their USDs, so start
+a second stack only after the first is up.
+
 ```bash
 nvidia-smi --query-gpu=index,pci.bus_id,memory.used --format=csv   # pick a free GPU: N
 # In every shell below, besides the workspace and the shared-memory profile:
@@ -124,7 +130,14 @@ nvidia-smi | grep "$PID"     # the process table, graphics (type G) use included
 ```
 
 The first should print one line, with GPU N's bus ID; a line with any other
-bus ID is a GPU it should not be using.
+bus ID is a GPU it should not be using. If the check shows the simulator on
+any other GPU, stop it at once (Ctrl-C in its shell) before you try again.
+
+A start that is killed (by a memory limit, say) can leave files of its own
+behind: `/dev/shm/carb-RStringInternals-<PID>` and
+`/dev/shm/sem.carb-RStringInternals-<PID>`, named by the killed process's ID,
+and an empty `/tmp/carb.<random>` directory. They belong to the account that
+started it, which should remove them.
 
 **The ROS domain.** Isaac's ROS bridge and the ROS side both take the
 domain from `ROS_DOMAIN_ID` in their shell, so export the same one in every
