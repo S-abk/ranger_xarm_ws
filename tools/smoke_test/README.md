@@ -15,7 +15,8 @@ tools/smoke_test/gazebo.sh          # or: gazebo.sh arm | gazebo.sh base
 
 `ranger_xarm_isaac` is needed even without Isaac: the `arm` scenario's MoveIt
 checks use its `moveit.launch.py`, and fail with "no move_group" without it.
-The README's quick start builds both.
+The README's quick start builds both. At the end the script stops the ROS
+daemon only if none was running on its domain when it started.
 
 | Scenario | Launch | Checks |
 | --- | --- | --- |

@@ -27,6 +27,11 @@ export GZ_PARTITION=ranger_xarm_smoke_$$
 # The ROS setup files read unset variables, so no `set -u` before this.
 source "$WS/install/setup.bash" || { echo "build the workspace first: $WS/install"; exit 2; }
 
+# The ROS daemon serves everyone on this domain: stop it at the end only if
+# it was not already running when this script started.
+DAEMON_WAS_UP=
+ros2 daemon status 2>/dev/null | grep -q "is running" && DAEMON_WAS_UP=1
+
 PG= MG=
 stop() {
   [ -z "$PG" ] && return
@@ -39,7 +44,7 @@ stop() {
   pkill -9 -f "gz sim.*$GZ_PARTITION" 2>/dev/null   # gz can outlive its launch
   PG= MG=
 }
-trap 'stop; ros2 daemon stop >/dev/null 2>&1' EXIT
+trap 'stop; [ -n "$DAEMON_WAS_UP" ] || ros2 daemon stop >/dev/null 2>&1' EXIT
 
 # scenario <name> <last controller spawned> <probe args...> -- <sim.launch.py args...>
 scenario() {
