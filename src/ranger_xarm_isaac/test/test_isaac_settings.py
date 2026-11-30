@@ -536,7 +536,7 @@ def test_converter_todays_abbreviations_still_mean_the_same():
     (('--force', '--output', 'x.usd', 'use_wheels:=true', 'fix_base_to_world:=false'),
      ['use_wheels:=true', 'fix_base_to_world:=false']),
     (('--force', 'add_gripper:=false'), ['add_gripper:=false']),
-    (('--fix-base',), None),
+    (('--fix-base',), []),                       # as on main: none given is []
     # the GPU options go with the other options, before or after the xacro arguments
     (('--gpu', '0', '--restrict-cuda', '--force', '--output', 'x.usd', 'use_wheels:=true'),
      ['use_wheels:=true']),
