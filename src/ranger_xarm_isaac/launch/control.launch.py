@@ -311,7 +311,8 @@ def generate_launch_description():
                                           'for an arc, as the base driver\'s parameter of '
                                           'the same name. true (default): the inner wheels\' '
                                           'angle, so the base turns about the commanded '
-                                          'radius (0.542 m at the least, the driver\'s '
+                                          'radius (0.542 m for a radius from 0.4764 m, '
+                                          'below which it spins, to 0.542 m: the driver\'s '
                                           'clamp). false: the central angle, as the driver '
                                           'did before, so the base turns about the radius '
                                           'plus half the track. Used with drive_base:=true.'),

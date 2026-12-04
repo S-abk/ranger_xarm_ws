@@ -176,7 +176,8 @@ class Ranger4WIS(Node):
         # base turns about R; false the central angle atan((l/2)/R), as the
         # driver did before, so it turns about R + track/2. Either is then
         # bounded at 40 deg and clamped to max_steer_ackermann, as the
-        # driver does: with true, radii below 0.542 m turn at 0.542 m.
+        # driver does: with true, a radius from min_turn_radius (0.4764 m,
+        # below it the base spins in place) to 0.542 m turns at 0.542 m.
         self.declare_parameter('arc_steering_inner_angle', True)
         # 'effort' closes the speed loop here and sends torque. 'velocity'
         # sends the wheel speed straight through to a simulator whose joint

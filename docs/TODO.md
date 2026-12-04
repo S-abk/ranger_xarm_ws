@@ -319,15 +319,16 @@ and wheel speeds repeat to the printed digit; arc headings vary by up to
 | arc, flat: wheel speed against the geometric target / fit residual | +3 / -5 % / 0.0000 m/s | 0 / 0 % / 0.0000 m/s | |
 | arc, rough | 78 %, 107.5-107.8 deg | **98 %**, 136.2-136.6 deg | |
 | arc commanded at 0.5 m (0.20 m/s, 0.40 rad/s), flat | 73 %, 100.6-100.7 deg | **92 %**, 126.6-126.9 deg | the clamp: 0.5 / 0.542 m, as on the robot |
-| the same with `arc_steering_inner_angle:=false` (after side) | | flat arc equal to a `main` run line for line (111.0 deg) | the old arcs |
+| the same with `arc_steering_inner_angle:=false` (after side, ×1) | | flat arc equal to a `main` run line for line (111.0 deg) | the old arcs |
+| `crab_timeline.py 3` with `:=false` (×1) | crab at +53.8 deg; sweep 0.34 s, crab 3.66 s | +53.8 deg; sweep 0.36 s, crab 3.64 s | heading identical; the times not identical to the printed digit, as was fixed beforehand (`main` gave 0.34-0.36 s on 2026-11-27) |
 | rest: height, pitch, roll, suspension | 0.00 mm, 0.01 deg, 0.27 deg | identical | unchanged |
 | stop from 0.2 m/s: distance / time / peak pitch (9) | 0.0196 m / 0.208 s / 1.052 deg | 0.0197 m / 0.209 s / 1.051 deg | unchanged (bands ±0.002 m, ±0.02 s, ±0.05 deg) |
-| spin 0.5 rad/s, first after rest and stops | 100 %; 170.9-171.4 deg | 100 %; 170.9-171.0 deg | unchanged (within `main`'s own spread) |
+| spin 0.5 rad/s, first after rest and stops | 100 %; 170.9-171.4 deg | 100 %; 170.9-171.0 deg | rate, steering and wheel speeds identical; the heading not identical to the printed digit, as was fixed beforehand, but within the spread `main` showed in the same runs |
 | `crab_probe`, flat, both starts: odometry yaw error | +0.02 deg | +0.02 deg | unchanged |
 | `crab_timeline.py 3`: crab at heading (after a 3 s arc) | +53.8 to +54.1 deg | +66.4 to +66.7 deg | follows the arc |
 | `crab_timeline.py 3`: sweep time / yaw errors | 0.34 s / <= 0.02 deg | 0.34-0.36 s / <= 0.01 deg | within ±0.04 s / ±0.05 deg |
 | `crab_probe`, `low_friction`: odometry yaw error | +0.09 deg | +0.03 deg | follows the arc (below) |
-| smoke test, base: forward / crab / spin | PASS; 93 / 90 / 95 % | PASS; 93 / 89 / 94 % | unchanged |
+| smoke test, base: forward / crab / spin | PASS; 93 / 90 / 95 % | PASS; 93 / 89 / 94 % | PASS; within a point |
 | sweep `empty_ground`: net heading; wheel odometry | 109 deg; 0.17-0.18 %, +0.26 deg | 135.7 deg; 0.17-0.19 %, -0.22 deg | the path changed: reported, not judged |
 | sweep `low_friction`: net heading; wheel odometry | 109 deg; 0.12-0.14 %, +0.19 deg | 135.7 deg; 0.15-0.16 %, -0.17 deg | the path changed: reported, not judged |
 
@@ -340,9 +341,9 @@ m/s, overshoot to 1.28 after a step), so it reaches 100 %. Nothing was
 tuned for the gap.
 
 **`crab_probe` on `low_friction` starts where the preceding probe left the
-base.** `crab_timeline.py`'s pose reset names `empty_ground`, so it fails
-on any other world, and that session never resets. After the arc, the crab
-probe there starts at about +66.5 deg instead of +53.8. Run on the branch with
+base.** In that session `crab_probe` runs straight after
+`crab_timeline.py`, with no pose reset between them, so after the arc it
+starts at about +66.5 deg instead of +53.8. Run on the branch with
 `arc_steering_inner_angle:=false`, the same session gives +0.09 deg as on
 `main` (crab heading +54.0 deg; recorded on `main` earlier, +53.7 to
 +54.1). On `empty_ground` the spin probe resets the pose before it, and
@@ -437,9 +438,7 @@ This is not the fault in the next entry. That one had `base_footprint` under `ba
 ## Backlog: small faults in the checks' own output
 
 - **Smoke test readiness** (`tools/smoke_test/gazebo.sh`, `scenario`): `grep -q "$ready .*active"` also matches `inactive`. On 2026-12-04 a base run whose simulation never stepped printed "controllers active after 18 s" while no controller had been switched on. Match the state as a word (`" active"`).
-- **`tools/smoke_test/probe.py`** stops with `KeyError: 'js'` (line 242) when no joint state arrived at all, after printing its failures. The run still fails, with a traceback in place of a line.
-- **`crab_timeline.py`'s pose reset** names `/world/empty_ground/set_pose`, so on any other world it fails without a word and the probe starts wherever the base is. The world name should come from the running simulation.
-- **Obstacle-map check, T5 label** (`tools/smoke_test/obstacle_probe.py`). With no map at all (the welded control), T5 fails because there was no first map, but its line prints only the ratios, `[0.0, 0.0] (<= 0.1)`, beside FAIL. The line should say "no map".
+- **`tools/smoke_test/probe.py`** stops with `KeyError: 'js'` (line 242) when no joint state arrived at all, after printing its failures. The run still fails, with a traceback in place of a line.- **Obstacle-map check, T5 label** (`tools/smoke_test/obstacle_probe.py`). With no map at all (the welded control), T5 fails because there was no first map, but its line prints only the ratios, `[0.0, 0.0] (<= 0.1)`, beside FAIL. The line should say "no map".
 - **NumPy warning in the obstacle-map check** (`tools/smoke_test/octomap_cells.py`, `apply`): `RuntimeWarning: invalid value encountered in matmul`, in every run. It most likely comes from non-finite cloud points: the cloud is read with `skip_nans=True`, which does not drop infinities. Not confirmed. Drop non-finite points before transforming.
 - **`ranger_xarm_sensors` test `test_robot_includes_this_packages_camera_launch`** fails unless the workspace is built with `--symlink-install`. It compares the resolved camera launch path with the source tree, and a plain install copies the file. Also fails on `main`. Compare against the installed share directory instead, or skip without a symlink install.
 

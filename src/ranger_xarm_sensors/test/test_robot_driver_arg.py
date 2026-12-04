@@ -18,7 +18,7 @@ import pytest
 from launch import LaunchContext
 from launch.actions import (DeclareLaunchArgument, ExecuteLocal, IncludeLaunchDescription,
                             TimerAction)
-from launch.utilities import perform_substitutions
+from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions
 from launch_ros.actions import Node
 from launch_ros.utilities import evaluate_parameters
 
@@ -66,7 +66,7 @@ def include_location(include, context):
         context, include.launch_description_source._LaunchDescriptionSource__location)
 
 
-def walk(entities, context, found):
+def walk(entities, context, found, forwarded=None):
     for entity in entities:
         condition = getattr(entity, 'condition', None)
         if condition is not None and not condition.evaluate(context):
@@ -78,19 +78,31 @@ def walk(entities, context, found):
                     params.update(p if isinstance(p, dict) else {})
                 found.append(params)
         elif isinstance(entity, TimerAction):
-            walk(entity.actions, context, found)
+            walk(entity.actions, context, found, forwarded)
         elif isinstance(entity, IncludeLaunchDescription):
             if include_location(entity, context).endswith('/' + DRIVER_FILE):
-                walk(entity.visit(context) or [], context, found)
+                if forwarded is not None:    # the launch arguments the include names
+                    forwarded.append({perform_substitutions(
+                        context, normalize_to_list_of_substitutions(name))
+                        for name, _ in entity.launch_arguments})
+                walk(entity.visit(context) or [], context, found, forwarded)
         elif not isinstance(entity, ExecuteLocal):    # never visit a process action
-            walk(entity.visit(context) or [], context, found)
+            walk(entity.visit(context) or [], context, found, forwarded)
     return found
 
 
-def driver_params(args):
+def driver_params(args, forwarded=None):
     context = LaunchContext()
     context.launch_configurations.update({**REQUIRED, **args})
-    return walk(load().generate_launch_description().entities, context, [])
+    return walk(load().generate_launch_description().entities, context, [], forwarded)
+
+
+def test_include_names_the_argument():
+    # Includes are not scoped, so robot.launch.py's value would reach the driver even
+    # without this; the include passes it by name all the same, as it passes the others.
+    forwarded = []
+    driver_params({}, forwarded)
+    assert len(forwarded) == 1 and 'arc_steering_inner_angle' in forwarded[0], forwarded
 
 
 @pytest.mark.parametrize('args,expected', [

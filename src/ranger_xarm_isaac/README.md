@@ -447,7 +447,8 @@ parallel (`angular.z` ignored); a turn tighter than the minimum radius
 spins in place (`linear.x` ignored); anything else is dual Ackermann. With
 no command, or none for `cmd_timeout` (0.5 s), the wheels stop and the
 knuckles return to straight ahead. An arc turns about the commanded radius,
-or 0.542 m for anything tighter (the driver's steering clamp), as the
+or about 0.542 m for a commanded radius from the minimum (0.4764 m) to
+0.542 m (the driver's steering clamp), as the
 driver does by default since its `arc_steering_inner_angle` became true;
 `arc_steering_inner_angle:=false` gives the driver's earlier arcs, which
 turn about the commanded radius plus half the track. Drive it from a keyboard with

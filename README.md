@@ -109,7 +109,7 @@ Useful arguments:
 | `add_gripper` | `true` | include the xArm gripper |
 | `start_rviz` | `false` | |
 | `drive_base` | `false` | add the 4WIS wheels and drive the base from `/cmd_vel`. Off by default: without it the base is welded to the world, which is what the arm-only workflows expect |
-| `arc_steering_inner_angle` | `true` | with `drive_base`: an arc turns about the commanded radius (0.542 m at the least, the driver's steering clamp), as the real driver does by default. `false` gives the driver's earlier arcs, about the radius plus half the track. The hardware launch files take the same argument with the same default |
+| `arc_steering_inner_angle` | `true` | with `drive_base`: an arc turns about the commanded radius, as the real driver does by default; a radius from 0.4764 m (below it the base spins in place) to 0.542 m is driven at 0.542 m, the driver's steering clamp. `false` gives the driver's earlier arcs, about the radius plus half the track. The hardware launch files take the same argument with the same default |
 
 Driving the base:
 
@@ -381,7 +381,7 @@ file here could pass it then; they now pass it, on by default):
   the target; the same command ramped at 0.2 m/s² overshoots to 1.07.
 - **Arcs commanded at 0.5 m**: the driver's steering clamp acts (inner
   wheels 0.600 to 0.601 rad, outer 0.328) and the base drives about 0.54 m,
-  as the arithmetic gives (0.542). Every radius below that is driven at it.
+  as the arithmetic gives (0.542).
 - **The driver's odometry in an arc**: its twist reads 3 % (at 1 m) to
   10 % (at 0.542 m) more speed than its own pose advances by.
 - **Parked base, arm moved briskly for two minutes**: the base's odometry

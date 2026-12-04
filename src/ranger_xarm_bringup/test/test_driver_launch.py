@@ -19,7 +19,7 @@ import pytest
 from launch import LaunchContext
 from launch.actions import (DeclareLaunchArgument, ExecuteLocal, IncludeLaunchDescription,
                             TimerAction)
-from launch.utilities import perform_substitutions
+from launch.utilities import normalize_to_list_of_substitutions, perform_substitutions
 from launch_ros.actions import Node
 from launch_ros.utilities import evaluate_parameters
 
@@ -64,8 +64,11 @@ def include_location(include, context):
         context, include.launch_description_source._LaunchDescriptionSource__location)
 
 
-def walk(entities, context, found):
-    """Visit as a launch would; record each ranger_base_node with its evaluated parameters."""
+def walk(entities, context, found, forwarded=None):
+    """Visit as a launch would; record each ranger_base_node with its evaluated parameters.
+
+    With forwarded (a list), also record the names of the launch arguments each include of
+    ranger_driver.launch.py passes."""
     for entity in entities:
         condition = getattr(entity, 'condition', None)
         if condition is not None and not condition.evaluate(context):
@@ -77,20 +80,32 @@ def walk(entities, context, found):
                     params.update(p if isinstance(p, dict) else {})
                 found.append(params)
         elif isinstance(entity, TimerAction):
-            walk(entity.actions, context, found)
+            walk(entity.actions, context, found, forwarded)
         elif isinstance(entity, IncludeLaunchDescription):
             if include_location(entity, context).endswith('/' + DRIVER_FILE):
-                walk(entity.visit(context) or [], context, found)
+                if forwarded is not None:
+                    forwarded.append({perform_substitutions(
+                        context, normalize_to_list_of_substitutions(name))
+                        for name, _ in entity.launch_arguments})
+                walk(entity.visit(context) or [], context, found, forwarded)
         elif not isinstance(entity, ExecuteLocal):    # never visit a process action
-            walk(entity.visit(context) or [], context, found)
+            walk(entity.visit(context) or [], context, found, forwarded)
     return found
 
 
-def driver_params(launch_file, args):
+def driver_params(launch_file, args, forwarded=None):
     context = LaunchContext()
     context.launch_configurations.update(args)
     description = load(LAUNCH / launch_file).generate_launch_description()
-    return walk(description.entities, context, [])
+    return walk(description.entities, context, [], forwarded)
+
+
+def test_base_bringup_names_the_argument_in_its_include():
+    # Includes are not scoped, so the parent's value would reach the driver even without
+    # this line; the include passes it by name all the same, as it passes the others.
+    forwarded = []
+    driver_params('base_bringup.launch.py', {}, forwarded)
+    assert len(forwarded) == 1 and 'arc_steering_inner_angle' in forwarded[0], forwarded
 
 
 ENTRIES = ['ranger_driver.launch.py', 'base_bringup.launch.py']
