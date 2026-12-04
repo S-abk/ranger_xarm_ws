@@ -23,4 +23,12 @@ install(FILES README.md
   DESTINATION share/${PROJECT_NAME}
 )
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  # The 4WIS controller's twist mapping (arc_steering_inner_angle) against the
+  # mapping before the setting existed. Pure: no ROS graph, no simulator.
+  ament_add_pytest_test(test_arc_mapping test/test_arc_mapping.py
+    TIMEOUT 60)
+endif()
+
 ament_package()
