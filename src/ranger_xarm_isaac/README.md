@@ -446,7 +446,11 @@ of its steering modes: `linear.y` non-zero crabs with all four wheels
 parallel (`angular.z` ignored); a turn tighter than the minimum radius
 spins in place (`linear.x` ignored); anything else is dual Ackermann. With
 no command, or none for `cmd_timeout` (0.5 s), the wheels stop and the
-knuckles return to straight ahead. Drive it from a keyboard with
+knuckles return to straight ahead. An arc turns about the commanded radius,
+or 0.542 m for anything tighter (the driver's steering clamp), as the
+driver does by default since its `arc_steering_inner_angle` became true;
+`arc_steering_inner_angle:=false` gives the driver's earlier arcs, which
+turn about the commanded radius plus half the track. Drive it from a keyboard with
 
 ```bash
 ros2 run teleop_twist_keyboard teleop_twist_keyboard   # ros-jazzy-teleop-twist-keyboard

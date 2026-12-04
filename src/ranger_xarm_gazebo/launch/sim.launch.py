@@ -82,6 +82,9 @@ def launch_setup(context, *args, **kwargs):
         ]
     if wheel_drive not in ('effort', 'velocity'):
         raise ValueError(f"wheel_drive must be effort or velocity, got {wheel_drive}")
+    arc_inner = LaunchConfiguration('arc_steering_inner_angle').perform(context).lower()
+    if arc_inner not in ('true', 'false'):
+        raise ValueError(f"arc_steering_inner_angle must be true or false, got {arc_inner}")
     prefix = 'xarm_'
 
     # The upstream controller config is written for a bare arm. This rewrites
@@ -275,7 +278,8 @@ def launch_setup(context, *args, **kwargs):
     kinematics = Node(
         package='ranger_xarm_gazebo', executable='ranger_4wis_controller.py',
         output='screen',
-        parameters=[{'use_sim_time': True, 'command_mode': wheel_drive}],
+        parameters=[{'use_sim_time': True, 'command_mode': wheel_drive,
+                     'arc_steering_inner_angle': arc_inner == 'true'}],
     )
     # Dead reckoning from the wheel encoders. Ground truth comes from the
     # OdometryPublisher plugin in the description and lands on
@@ -486,6 +490,15 @@ def generate_launch_description():
                         'wheel speeds on rough ground, where the base turned '
                         '59 % of a commanded arc, but slightly better on '
                         'low_friction. See docs/TODO.md.'),
+        DeclareLaunchArgument(
+            'arc_steering_inner_angle', default_value='true',
+            description='The steering value the simulated driver sends for '
+                        'an arc, as the base driver\'s parameter of the same '
+                        'name. true (default): the inner wheels\' angle, so '
+                        'the base turns about the commanded radius (0.542 m '
+                        'at the least, the driver\'s clamp). false: the '
+                        'central angle, as the driver did before, so the base '
+                        'turns about the radius plus half the track.'),
         DeclareLaunchArgument(
             'drive_base', default_value='false',
             description='Add the 4WIS wheels and drive the base from '
