@@ -118,11 +118,12 @@ also sets `CUDA_VISIBLE_DEVICES=N` before the simulator starts, so that CUDA
 sees GPU N only. CUDA then calls it device 0, so physics is given 0, while
 rendering is still given N, on the reading that Isaac Sim numbers its render
 GPU (`/renderer/activeGpu`, see its installation FAQ) as `nvidia-smi` does
-and not as CUDA does. That split is an assumption, not yet checked on a
-machine with several GPUs. If the check below shows the load
-elsewhere, `--gpu-render` and `--gpu-physics` set the two indices directly.
-Even with the restriction, a small graphics allocation may remain on the
-other GPUs (not measured here). The bring-up refuses `--gpu` when
+and not as CUDA does. That split is an assumption, still unchecked: on a
+machine with several GPUs it has been seen for GPU 0 only (below), where
+both indices are 0 whichever way the GPUs are numbered. If the check below
+shows the load elsewhere, `--gpu-render` and `--gpu-physics` set the two
+indices directly. Even with the restriction, a small graphics allocation
+may remain on the other GPUs (seen below). The bring-up refuses `--gpu` when
 `CUDA_VISIBLE_DEVICES` or `CUDA_DEVICE_ORDER` is already set to something
 else.
 
@@ -141,6 +142,15 @@ nvidia-smi | grep "$PID"     # the process table, graphics (type G) use included
 The first should print one line, with GPU N's bus ID; a line with any other
 bus ID is a GPU it should not be using. If the check shows the simulator on
 any other GPU, stop it at once (Ctrl-C in its shell) before you try again.
+
+**Seen on one machine with three GPUs** (2026-11-30, `--gpu 0
+--restrict-cuda`): the converter, the bring-up and the Isaac smoke test
+kept every compute entry on GPU 0; a graphics-only entry of 6 MiB remained
+on one of the two other GPUs. The simulator's own start-up table still
+listed every GPU, in `nvidia-smi`'s order by bus ID, and marked only the
+chosen one active. The smoke test passed 16 of 16 with discovery limited to
+the local host and the large shared-memory profile. Not shown: any GPU index
+other than 0.
 
 A start that is killed (by a memory limit, say) can leave files of its own
 behind: `/dev/shm/carb-RStringInternals-<PID>` and
