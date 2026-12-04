@@ -154,6 +154,13 @@ from POSITION rather than read from the simulator's velocity estimate,
 because a real encoder counts, and counting is what makes odometry drift
 the way real odometry drifts.
 
+The figures in this section, its subsections included, were measured by
+2026-09-26.
+That was before the controller's steering modes (2026-09-28), the mass
+correction (2026-11-28) and the arc setting `arc_steering_inner_angle`
+(2026-12-04). They were not re-measured. They show how the comparisons
+come out; today's figures are in `docs/TODO.md`.
+
 ```
                 gz            Isaac
 path length     5.902 m       5.422 m

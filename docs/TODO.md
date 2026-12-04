@@ -12,8 +12,12 @@ before three changes to the 4WIS controller: the Ranger's steering modes
 were not re-measured and no longer describe `main`, whatever the masses:
 `main` at `ad0d807`, still with the old masses, gives 0.24 % wheel-odometry
 error on `empty_ground` (not 0.13 %) and 80 % of the commanded yaw rate in
-the flat arc (not 100 %). Today's figures, before and after the masses
-changed, are in "Measured: before and after the mass correction".
+the flat arc (not 100 %). The figures before and after the masses
+changed are in "Measured: before and after the mass correction". Since
+2026-12-04 the simulated base turns an arc at the commanded radius by
+default (`arc_steering_inner_angle`): the arc and sweep rows of that table
+were measured with the old arcs, and today's arc figures are in "Measured:
+the arc setting in simulation".
 
 ---
 
@@ -126,7 +130,7 @@ and a half minutes, ended by Ctrl-C (this workspace at `ad0d807`).
   uncommitted change in its `stop_motor` service, the routine a recovery
   would use (`patches/sllidar_ros2_stop_scan.patch`); why it was made is
   not recorded. To settle: `ros2 topic hz` on its scan topic in a full
-  bring-up.
+  bring-up. **On 2026-12-03 it did not answer at all** (next section).
 - **Exits at shutdown, none during operation:** `move_group` and the
   Ouster driver end with a segmentation fault; the base driver,
   `cmd_vel_deadman.py` and `gripper_action_proxy.py` end with code 1.
@@ -135,6 +139,17 @@ and a half minutes, ended by Ctrl-C (this workspace at `ad0d807`).
   repository's matter.
 - **Not done on a robot:** the items listed under "Fixed in simulation, to
   confirm on the robot" below.
+
+## Open: the RPLIDAR did not answer (2026-12-03)
+
+**Repo:** the robot (hardware or the 2D lidar's driver), recorded here ·
+**Seen:** on a robot on 2026-12-03, this workspace at `6e81431`.
+
+The 2D lidar's driver ended with an operation time-out at its first request
+to the device in every start: in the bring-up, started alone, and after its
+cable was plugged in again. Its local change was checked and equals
+`patches/sllidar_ros2_stop_scan.patch`. Cause not found; not worked on
+here. Until it is settled the robot has no `/scan`.
 
 ## Open: the obstacle map held cells on the arm itself (seen once)
 
@@ -171,11 +186,11 @@ not pass it into the description.
 From the base driver's hardware recordings (both spin directions, arcs,
 sideways):
 
-- **Arcs** come out at 73-77 % of the commanded yaw rate: 88-92 % of the
-  commanded speed and 83-84 % of the commanded curvature. The simulated
-  controller's imitation of the vendor's steering mode gives 80 % (flat
-  arc, "Measured: before and after the mass correction"). The curvature
-  is the driver repository's matter; nothing changes here.
+- **Arcs** came out at 73-77 % of the commanded yaw rate: 88-92 % of the
+  commanded speed and 83-84 % of the commanded curvature. **Superseded on
+  2026-12-03** (next section): with the driver's `arc_steering_inner_angle`
+  on, arcs hold the commanded curvature, and the launch files here now
+  pass it on by default.
 - **Wheel odometry** follows each single move in position and heading
   to within about a degree. Each spin leaves up to about half a degree it
   does not see; driving sideways the base really yaws 1.2-2.5 degrees per
@@ -183,6 +198,33 @@ sideways):
   must come from a gyroscope; the filter (`ekf_odom_imu`) has not been run
   on a robot. Hence the README's advice to plan in `base_footprint` on the
   real robot.
+
+## Measured on the real base: arcs at the commanded radius (2026-12-03)
+
+**Repo:** the base driver (its parameter `arc_steering_inner_angle`); this
+one passes it and records the figures · **On:** this workspace at
+`6e81431`, the driver at `479a18c`, started by hand with the parameter on.
+
+- **1 m arcs** at 0.05 and 0.10 m/s, forward and backward, to either side:
+  inner wheels 0.292-0.293 rad, outer 0.205-0.206; 0.97-1.03 of the
+  commanded curvature depending on the window and path method; steady yaw
+  rate 0.90-0.94 of the command. With the parameter off the same day:
+  0.84-0.85 of the curvature, yaw rate 0.76.
+- **Arcs commanded at 0.5 m:** the clamp acts (inner 0.600-0.601 rad, outer
+  0.328) and the base drives about 0.54 m, as the arithmetic gives (0.542).
+- **Speed:** at 0.05 m/s the wheels deliver 0.94-0.95 of the commanded
+  speed, straight and in arcs alike; late in a 3 s hold at 0.20 m/s the
+  speed is 0.99 of the target; a step to 0.20 m/s overshoots to 1.28 times
+  the target, the same command ramped at 0.2 m/s² to 1.07.
+- **Odometry in an arc:** the driver's twist reads 3 % (at 1 m) to 10 % (at
+  0.542 m) more speed than its own pose advances by.
+- **Parked base, arm moved briskly for two minutes:** the base's odometry
+  stayed at rest (never above 0.002 m/s, turn rate zero).
+
+The launch files now pass `arc_steering_inner_angle` (default true) to the
+driver, and the simulated controller has the same setting, also on by
+default ("Measured: the arc setting in simulation" below). The driver's
+commit that makes the parameter true by default has not run on a robot.
 
 ## Measured: before and after the mass correction
 
@@ -249,6 +291,66 @@ an interpretation):
   contradicted.
 - The cluster-median row stays as judged, with its footnote. The median
   of the trials below 0.60 % beside it was not pre-specified.
+
+## Measured: the arc setting in simulation
+
+Gazebo only, on one laptop, 2026-12-04 16:40 to 18:10, back to back with
+the same scripts and the same masses (132.4 kg):
+
+- **Before:** `main` `6e81431`, whose controller has no setting (its arcs
+  turn about the radius plus half the track).
+- **After:** the controller with `arc_steering_inner_angle` at its
+  default, true.
+
+Each side ran rest ×3, stops ×9, `crab_timeline.py 3` and `crab_probe` ×3
+per surface, arcs ×3 per surface, three sessions with the spin before
+anything arc-dependent, the base smoke test, and five sweep trials on
+`empty_ground` and `low_friction`. Real-time factor: 0.995-1.022 in the
+sessions; in the sweeps 0.69-0.76 after, 0.35-0.73 before (the laptop's
+speed varied). Within each side the rest and the arcs' yaw rates, steering
+and wheel speeds repeat to the printed digit; arc headings vary by up to
+0.4 deg between runs.
+
+| result | before | after | verdict |
+| --- | --- | --- | --- |
+| arc, flat (0.30 m/s, 0.40 rad/s: 0.75 m): ground-truth yaw rate | 80 % | **100 %** | as expected (band 100 ±3 %) |
+| arc, flat: heading over the 6 s arc (commanded 137.5 deg) | 110.6-111.0 deg | 138.0-138.1 deg | |
+| arc, flat: steering, front left / right | 18.3 / 12.5 deg | 23.6 / 14.8 deg | the inner and outer angles for 0.75 m |
+| arc, flat: wheel speed against the geometric target / fit residual | +3 / -5 % / 0.0000 m/s | 0 / 0 % / 0.0000 m/s | |
+| arc, rough | 78 %, 107.5-107.8 deg | **98 %**, 136.2-136.6 deg | |
+| arc commanded at 0.5 m (0.20 m/s, 0.40 rad/s), flat | 73 %, 100.6-100.7 deg | **92 %**, 126.6-126.9 deg | the clamp: 0.5 / 0.542 m, as on the robot |
+| the same with `arc_steering_inner_angle:=false` (after side) | | flat arc equal to a `main` run line for line (111.0 deg) | the old arcs |
+| rest: height, pitch, roll, suspension | 0.00 mm, 0.01 deg, 0.27 deg | identical | unchanged |
+| stop from 0.2 m/s: distance / time / peak pitch (9) | 0.0196 m / 0.208 s / 1.052 deg | 0.0197 m / 0.209 s / 1.051 deg | unchanged (bands ±0.002 m, ±0.02 s, ±0.05 deg) |
+| spin 0.5 rad/s, first after rest and stops | 100 %; 170.9-171.4 deg | 100 %; 170.9-171.0 deg | unchanged (within `main`'s own spread) |
+| `crab_probe`, flat, both starts: odometry yaw error | +0.02 deg | +0.02 deg | unchanged |
+| `crab_timeline.py 3`: crab at heading (after a 3 s arc) | +53.8 to +54.1 deg | +66.4 to +66.7 deg | follows the arc |
+| `crab_timeline.py 3`: sweep time / yaw errors | 0.34 s / <= 0.02 deg | 0.34-0.36 s / <= 0.01 deg | within ±0.04 s / ±0.05 deg |
+| `crab_probe`, `low_friction`: odometry yaw error | +0.09 deg | +0.03 deg | follows the arc (below) |
+| smoke test, base: forward / crab / spin | PASS; 93 / 90 / 95 % | PASS; 93 / 89 / 94 % | unchanged |
+| sweep `empty_ground`: net heading; wheel odometry | 109 deg; 0.17-0.18 %, +0.26 deg | 135.7 deg; 0.17-0.19 %, -0.22 deg | the path changed: reported, not judged |
+| sweep `low_friction`: net heading; wheel odometry | 109 deg; 0.12-0.14 %, +0.19 deg | 135.7 deg; 0.15-0.16 %, -0.17 deg | the path changed: reported, not judged |
+
+**The simulated base now turns at the commanded radius; the real base
+turns at its curvature but slower.** On the robot (2026-12-03) the
+curvature was 0.97-1.03 of the command and the steady yaw rate 0.90-0.94.
+The simulated base models none of the three speed effects measured there
+(0.94-0.95 of the commanded speed at 0.05 m/s, 0.99 late in a hold at 0.20
+m/s, overshoot to 1.28 after a step), so it reaches 100 %. Nothing was
+tuned for the gap.
+
+**`crab_probe` on `low_friction` starts where the preceding probe left the
+base.** `crab_timeline.py`'s pose reset names `empty_ground`, so it fails
+on any other world, and that session never resets. After the arc, the crab
+probe there starts at about +66.5 deg instead of +53.8. Run on the branch with
+`arc_steering_inner_angle:=false`, the same session gives +0.09 deg as on
+`main` (crab heading +54.0 deg; recorded on `main` earlier, +53.7 to
++54.1). On `empty_ground` the spin probe resets the pose before it, and
+the result is unchanged.
+
+**Not re-measured:** the `mixed_surface` and `rough_ground` sweeps of the
+table above, which were measured with the old arcs. **Isaac: NOT RUN** for arcs;
+`arc_probe.py` is gz-only. Isaac's smoke test drives forward, crab and spin.
 
 ---
 
@@ -334,6 +436,9 @@ This is not the fault in the next entry. That one had `base_footprint` under `ba
 
 ## Backlog: small faults in the checks' own output
 
+- **Smoke test readiness** (`tools/smoke_test/gazebo.sh`, `scenario`): `grep -q "$ready .*active"` also matches `inactive`. On 2026-12-04 a base run whose simulation never stepped printed "controllers active after 18 s" while no controller had been switched on. Match the state as a word (`" active"`).
+- **`tools/smoke_test/probe.py`** stops with `KeyError: 'js'` (line 242) when no joint state arrived at all, after printing its failures. The run still fails, with a traceback in place of a line.
+- **`crab_timeline.py`'s pose reset** names `/world/empty_ground/set_pose`, so on any other world it fails without a word and the probe starts wherever the base is. The world name should come from the running simulation.
 - **Obstacle-map check, T5 label** (`tools/smoke_test/obstacle_probe.py`). With no map at all (the welded control), T5 fails because there was no first map, but its line prints only the ratios, `[0.0, 0.0] (<= 0.1)`, beside FAIL. The line should say "no map".
 - **NumPy warning in the obstacle-map check** (`tools/smoke_test/octomap_cells.py`, `apply`): `RuntimeWarning: invalid value encountered in matmul`, in every run. It most likely comes from non-finite cloud points: the cloud is read with `skip_nans=True`, which does not drop infinities. Not confirmed. Drop non-finite points before transforming.
 - **`ranger_xarm_sensors` test `test_robot_includes_this_packages_camera_launch`** fails unless the workspace is built with `--symlink-install`. It compares the resolved camera launch path with the source tree, and a plain install copies the file. Also fails on `main`. Compare against the installed share directory instead, or skip without a symlink install.
