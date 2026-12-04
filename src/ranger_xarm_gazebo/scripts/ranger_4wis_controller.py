@@ -509,8 +509,10 @@ def agilex_twist(vx, vy, wz, *, wheelbase, track, min_turn_radius, max_steer,
     r_turn = half / math.tan(steer)
     if steer_is_inner:
         r_turn += track / 2.0
-    k = 1.0 if wz * vx >= 0.0 else -1.0
-    return vx, 0.0, k * abs(vx) / r_turn, 'ackermann'
+    # The driver signs the steering by wz * vx, so the base turns with the
+    # sign of wz whether it drives forward or backward (on the robot,
+    # 2026-12-03, in both backward arcs).
+    return vx, 0.0, math.copysign(abs(vx) / r_turn, wz), 'ackermann'
 
 
 def _gate_factor(target, measured, power):

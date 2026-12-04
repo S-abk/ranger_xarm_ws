@@ -2,7 +2,10 @@
 
 The setting arc_steering_inner_angle chooses which steering value the
 simulated driver sends for an arc. Off, the mapping must be exactly what it
-was before the setting existed (the frozen copy below, `main` at 6e81431).
+was before the setting existed (the frozen copy below, `main` at 6e81431),
+with one exception: in a reverse arc `main` turned against the commanded
+wz, and the turn rate now has the commanded sign (fixed 2026-12-04; the
+driver signs its steering so, and the robot turned so on 2026-12-03).
 On, it may differ only for arcs, and an arc must be driven about the
 commanded radius, widened by the driver's clamp exactly where the driver's is.
 """
@@ -78,11 +81,36 @@ def test_grid_has_arcs_and_others():
     assert len(arcs) > 400 and len(cases) - len(arcs) > 900
 
 
+def is_reverse_arc(vx, vy, wz):
+    return is_arc(vx, vy, wz) and vx < 0.0
+
+
 @pytest.mark.parametrize('steer_is_inner', [True, False])
-def test_off_is_main_for_every_twist(steer_is_inner):
+def test_off_is_main_for_every_twist_but_the_reverse_arcs_sign(steer_is_inner):
+    n_reverse = 0
     for vx, vy, wz in grid():
-        assert exact(new(vx, vy, wz, False, steer_is_inner)) == \
-            exact(frozen_main(vx, vy, wz, steer_is_inner)), (vx, vy, wz)
+        expected = frozen_main(vx, vy, wz, steer_is_inner)
+        if is_reverse_arc(vx, vy, wz):
+            # The one exception: the turn rate's sign. Everything else, its magnitude
+            # included, is main's to the bit.
+            expected = (expected[0], expected[1], -expected[2], expected[3])
+            n_reverse += 1
+        assert exact(new(vx, vy, wz, False, steer_is_inner)) == exact(expected), (vx, vy, wz)
+    assert n_reverse > 100
+
+
+@pytest.mark.parametrize('arc_inner_angle', [False, True])
+@pytest.mark.parametrize('vx,wz', [(0.3, 0.4), (0.3, -0.4), (-0.3, 0.4), (-0.3, -0.4),
+                                   (0.2, 0.4), (-0.2, -0.4), (1.0, 0.05), (-1.0, 0.05)])
+def test_arc_turns_with_the_sign_of_the_commanded_wz(vx, wz, arc_inner_angle):
+    # All four sign combinations of vx and wz, unclamped and clamped arcs.
+    ovx, ovy, owz, mode = new(vx, 0.0, wz, arc_inner_angle)
+    assert (ovx, ovy, mode) == (vx, 0.0, 'ackermann')
+    assert math.copysign(1.0, owz) == math.copysign(1.0, wz)
+    # The magnitude does not depend on the signs; off, it is main's.
+    assert abs(owz) == abs(new(abs(vx), 0.0, abs(wz), arc_inner_angle)[2])
+    if not arc_inner_angle:
+        assert abs(owz) == abs(frozen_main(vx, 0.0, wz)[2])
 
 
 def test_on_is_main_for_every_twist_but_arcs():
@@ -99,9 +127,9 @@ def test_on_arc_turns_about_the_commanded_radius_or_the_clamp():
         if not is_arc(vx, vy, wz):
             continue
         ovx, ovy, owz, mode = new(vx, vy, wz, True)
-        _, _, mwz, mmode = frozen_main(vx, vy, wz)
+        mmode = frozen_main(vx, vy, wz)[3]
         assert (ovx, ovy, mode) == (vx, 0.0, mmode)
-        assert math.copysign(1.0, owz) == math.copysign(1.0, mwz)   # same turning sense
+        assert math.copysign(1.0, owz) == math.copysign(1.0, wz)    # the commanded sense
         commanded = abs(vx) / abs(wz)
         driven = abs(ovx) / abs(owz)
         expected = max(commanded, R_CLAMP)
