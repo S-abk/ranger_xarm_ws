@@ -96,6 +96,9 @@ the wrist D435 check for a model without the gripper plate (`add_gripper:=false`
 tools/smoke_test/obstacle_map.sh          # mobile and welded; or: obstacle_map.sh mobile | welded | free
 ```
 
+At the end the script stops the ROS daemon only if none was running on its
+domain when it started.
+
 **What it judges.** The map is judged at rest only, 2 s after the base stops, because MoveIt plans and executes arm motion only with the base at rest. While the base moves, the map was not shown to be right: over five runs of one design, the count of stray cells in motion ranged from 18 to 136. That count is printed per leg as INFO and not judged.
 
 **What it does.** Gazebo comes up with `drive_base:=true sensors:=true`, plus MoveIt with the lidar obstacle map.
