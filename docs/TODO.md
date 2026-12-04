@@ -349,9 +349,36 @@ starts at about +66.5 deg instead of +53.8. Run on the branch with
 +54.1). On `empty_ground` the spin probe resets the pose before it, and
 the result is unchanged.
 
-**Not re-measured:** the `mixed_surface` and `rough_ground` sweeps of the
-table above, which were measured with the old arcs. **Isaac: NOT RUN** for arcs;
-`arc_probe.py` is gz-only. Isaac's smoke test drives forward, crab and spin.
+**Not re-measured:** the `mixed_surface` and `rough_ground` sweeps of
+"Measured: before and after the mass correction", which were measured with
+the old arcs. **Isaac: NOT RUN** for arcs; `arc_probe.py` is gz-only.
+Isaac's smoke test drives forward, crab and spin.
+
+## Fixed: a reverse arc turned against the command in simulation (2026-12-04)
+
+**Repo:** this one (`ranger_4wis_controller.py`) · **Found:** in review,
+2026-12-04 · **Fixed:** 2026-12-04.
+
+From the steering modes (2026-09-28) to this fix, with either arc setting,
+the simulated controller turned a reverse arc (`linear.x` < 0,
+`angular.z` ≠ 0) the wrong way: it returned the turn rate as
+|vx| / r times the sign of wz · vx. The base driver signs its steering by
+wz · vx, so the real base turns with the sign of `angular.z` forward and
+backward. On the robot on 2026-12-03 it turned with the sign of wz in both
+backward arcs. The turn rate now takes the sign of wz, and its magnitude is
+unchanged.
+
+Gazebo, `empty_ground`, one reverse arc from rest (`arc_probe.py rev 0
+-0.30 0 0.40`: 0.75 m backward, turning left):
+
+| | yaw rate, ground truth | heading over 6 s (commanded +137.5 deg) |
+| --- | --- | --- |
+| before the fix | -0.400 rad/s (-100 % of the command) | -135.7 deg |
+| after the fix | +0.400 rad/s (100 %) | +135.8 deg |
+
+No recorded result in this file or a README used a reverse arc. The arcs
+of `arc_probe.py`, `crab_timeline.py` and the sweeps' scored drive
+(`ekf_score.py`) are forward; the smoke and obstacle-map probes send no arc.
 
 ---
 
