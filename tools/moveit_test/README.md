@@ -36,7 +36,9 @@ every check passed, 1 means a check failed, and 2 means the setup never came
 up. There is one line per check. `results.json` and the launch logs go to
 `$LOG_DIR`, which defaults to a new temporary directory and is printed at the
 end. `moveit_test.py --help` lists its options; pass them after the simulator
-name, for example `run.sh gz --only validity`.
+name, for example `run.sh gz --only validity`. At the end the script stops
+the ROS daemon only if none was running on its domain
+(`MOVEIT_TEST_DOMAIN_ID`, default 43) when it started.
 
 ## Checks
 

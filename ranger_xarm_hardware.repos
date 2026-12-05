@@ -14,9 +14,9 @@
 # The other run-time packages of the hardware launch files come from apt
 # through rosdep (ouster_ros, realsense2_camera, robot_localization).
 #
-# Every pin below was confirmed against a robot on 2026-11-28; each says
-# how (for ranger_ros2: the merged commit whose driver source equals the
-# commit the robot ran). sllidar_ros2 also needs
+# Every pin below was confirmed against a robot, on the date its comment
+# gives (ranger_ros2 on 2026-12-03, the others on 2026-11-28); each says
+# how. sllidar_ros2 also needs
 # patches/sllidar_ros2_stop_scan.patch applied after the import (README).
 repositories:
   # ranger_base and ranger_msgs: the Ranger CAN driver. A fork, because the
@@ -27,10 +27,12 @@ repositories:
   ranger_ros2:
     type: git
     url: https://github.com/S-abk/ranger_ros2.git
-    # Branch jazzy, with the motion and odometry fix. The robot ran 61d9396
-    # in the fix's hardware tests (passed 2026-11-28); this commit adds only
-    # test data and a test comment, the driver source is identical.
-    version: 872831a7e56dcc1e67a132bafd83376d813a69b7
+    # Branch jazzy, with the motion and odometry fix and the parameter
+    # arc_steering_inner_angle (off by default at this commit). A robot ran
+    # this commit on 2026-12-03, with the parameter on, as the launch files
+    # here now pass it by default. The next commit on jazzy makes the
+    # parameter default to true; it has not run on a robot.
+    version: 479a18c8d1609eb3ac129402e6431914a5f3dbd5
   # ugv_sdk: the vendor's CAN SDK that ranger_base builds on.
   ugv_sdk:
     type: git

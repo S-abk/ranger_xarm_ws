@@ -109,6 +109,7 @@ Useful arguments:
 | `add_gripper` | `true` | include the xArm gripper |
 | `start_rviz` | `false` | |
 | `drive_base` | `false` | add the 4WIS wheels and drive the base from `/cmd_vel`. Off by default: without it the base is welded to the world, which is what the arm-only workflows expect |
+| `arc_steering_inner_angle` | `true` | with `drive_base`: an arc turns about the commanded radius, as the real driver does by default; a radius from 0.4764 m (below it the base spins in place) to 0.542 m is driven at 0.542 m, the driver's steering clamp. `false` gives the driver's earlier arcs, about the radius plus half the track. The hardware launch files take the same argument with the same default |
 
 Driving the base:
 
@@ -284,10 +285,12 @@ are a separate step from the quick start:
 | `moveit_ros_perception` | MoveIt's octomap from the Ouster (`real_execution.launch.py`) | apt through rosdep |
 | `kiss_icp` | lidar odometry (`lidar_odometry:=true`) | source, `ranger_xarm.repos` (already fetched) |
 
-The pins in `ranger_xarm_hardware.repos` are the driver commits a robot
-ran on 2026-11-28 (the base driver: the merged commit of the fix that
-passed its hardware tests that day, with the same driver source; see the
-file's comments).
+The pins in `ranger_xarm_hardware.repos` are driver commits a robot ran:
+the base driver's `479a18c` on 2026-12-03, the others on 2026-11-28 (see
+the file's comments). The base driver's next commit, which makes
+`arc_steering_inner_angle` true by default, has not run on a robot; the
+launch files here pass the parameter explicitly, so either commit gets
+the same value.
 
 The RPLIDAR driver on that robot carries one change that is not committed
 upstream, kept here as
@@ -360,6 +363,40 @@ terminal, source `/opt/ros/jazzy/setup.bash` and then each workspace's
 rebuild the affected workspaces from nothing, each with only its intended
 underlays sourced.
 
+### Confirmed on a robot (2026-12-03)
+
+A robot ran this workspace at `6e81431` with the base driver at `479a18c`,
+the driver started by hand with `arc_steering_inner_angle` on (no launch
+file here could pass it then; they now pass it, on by default):
+
+- **Arcs at 1 m**, at 0.05 and 0.10 m/s, forward and backward, to either
+  side: inner wheels at 0.292 to 0.293 rad, outer at 0.205 to 0.206; the
+  base turned at 0.97 to 1.03 of the commanded curvature, depending on the
+  time window and on how the path is taken, with a steady yaw rate of 0.90
+  to 0.94 of the command. With the parameter off the same day: 0.84 to 0.85
+  of the curvature and a yaw rate of 0.76.
+- **Speed.** At 0.05 m/s the wheels deliver 0.94 to 0.95 of the commanded
+  speed, straight and in arcs alike. Late in a 3 s hold at 0.20 m/s the
+  speed is 0.99 of the target. A step to 0.20 m/s overshoots to 1.28 times
+  the target; the same command ramped at 0.2 m/s² overshoots to 1.07.
+- **Arcs commanded at 0.5 m**: the driver's steering clamp acts (inner
+  wheels 0.600 to 0.601 rad, outer 0.328) and the base drives about 0.54 m,
+  as the arithmetic gives (0.542).
+- **The driver's odometry in an arc**: its twist reads 3 % (at 1 m) to
+  10 % (at 0.542 m) more speed than its own pose advances by.
+- **Parked base, arm moved briskly for two minutes**: the base's odometry
+  stayed at rest (never above 0.002 m/s, turn rate zero).
+- `tools/deps/deps.py check hardware` reported nothing missing;
+  `tools/frames/check_frames.py` passed; the RPLIDAR driver's local change
+  equals `patches/sllidar_ros2_stop_scan.patch`.
+- **The RPLIDAR did not answer.** Its driver ended with an operation
+  time-out at its first request in every start, also started alone and
+  after its cable was plugged in again. Cause not found (`docs/TODO.md`).
+
+**Not run on a robot:** the base driver's commit after `479a18c`, which
+makes the parameter true by default, and the launch files passing
+`arc_steering_inner_angle` (this workspace after `6e81431`).
+
 ### Confirmed on a robot (2026-11-28)
 
 A robot ran this workspace at `ad0d807` (before the description's masses
@@ -387,8 +424,8 @@ changed), with these drivers and the patch above (the base driver at
   initial state, the trusted-volume filter starting disabled, the Ouster's
   ports assigned at random, and each camera's "re-enable the stream" lines.
 
-**Not done on a robot yet:** whether the RPLIDAR publishes scans in the
-full bring-up; any MoveIt motion with the base running; looking at the
+**Not done on a robot yet:** a working RPLIDAR (on 2026-12-03 it did not
+answer at all, above); any MoveIt motion with the base running; looking at the
 obstacle map; the map's rebuild time after a clear; the gyro-fused filter
 (`ekf_odom_imu`); anything with `planning_frame:=odom`.
 
@@ -467,7 +504,7 @@ At rest, in simulation, `planning_frame:=base_footprint` missed the check's firs
 
 **On the real robot, use `planning_frame:=base_footprint`.** The base driver's motion and odometry fix passed its hardware tests on 2026-11-28, but wheel odometry alone does not hold heading over several moves (below), and the gyro-fused filter (`ekf_odom_imu`) has not been run on a robot. A heading error corrupts the `odom` map silently (next paragraph); the `base_footprint` map does not depend on odometry. `planning_frame:=odom` has not been tried on a robot.
 
-**What the base's wheel odometry is good for** (the driver's hardware recordings, 2026-11-28: both spin directions, arcs, sideways). Position and heading follow each single move to within about a degree. Each spin leaves up to about half a degree of turn that odometry does not see, and driving sideways the base really yaws 1.2 to 2.5 degrees per metre, which no wheel model can see. Heading over several moves must come from a gyroscope.
+**What the base's wheel odometry is good for** (the driver's hardware recordings, 2026-11-28: both spin directions, arcs, sideways). Position and heading follow each single move to within about a degree. Each spin leaves up to about half a degree of turn that odometry does not see, and driving sideways the base really yaws 1.2 to 2.5 degrees per metre, which no wheel model can see. Heading over several moves must come from a gyroscope. In an arc, the odometry's twist (its reported speed) reads 3 % at 1 m to 10 % at 0.542 m more than its own pose advances by (2026-12-03): integrate the pose, do not take the twist as the speed travelled.
 
 **MoveIt does not watch odometry for you** (`planning_frame:=odom`). These were measured in a simulation of each fault:
 - A jump in odometry, such as a heading step, leaves stale copies of what was seen before it. Anything seen only before the jump is misplaced by the jump: 10 degrees moves an obstacle 1.3 m away by 0.25 m.

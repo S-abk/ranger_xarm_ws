@@ -33,6 +33,9 @@ if(BUILD_TESTING)
   # Walks the launch descriptions without starting any process.
   ament_add_pytest_test(test_camera_launch test/test_camera_launch.py
     TIMEOUT 120)
+  # The base driver's parameters (arc_steering_inner_angle) through robot.launch.py.
+  ament_add_pytest_test(test_robot_driver_arg test/test_robot_driver_arg.py
+    TIMEOUT 120)
 endif()
 
 ament_package()

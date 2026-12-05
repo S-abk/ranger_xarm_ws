@@ -67,6 +67,9 @@ def launch_setup(context, *args, **kwargs):
     use_suspension = LaunchConfiguration('use_suspension').perform(context)
     odom_tf = LaunchConfiguration('odom_tf').perform(context).lower() in ('true', '1', 'yes')
     contacts_udp_port = contacts_port(LaunchConfiguration('contacts_port').perform(context))
+    arc_inner = LaunchConfiguration('arc_steering_inner_angle').perform(context).lower()
+    if arc_inner not in ('true', 'false'):
+        raise ValueError(f"arc_steering_inner_angle must be true or false, got {arc_inner}")
     prefix = 'xarm_'
 
     # Reuse xarm's own controller yaml rewriter, exactly as the gz launch
@@ -245,7 +248,8 @@ def launch_setup(context, *args, **kwargs):
                  # clock step as 10 ms, so the limit, speed_ki and
                  # brake_delay were effectively 0.6 m/s^2, 2.4 and 0.5 s.
                  parameters=[{'use_sim_time': True,
-                              'command_mode': 'velocity'}]),
+                              'command_mode': 'velocity',
+                              'arc_steering_inner_angle': arc_inner == 'true'}]),
             # Dead reckoning from the wheel encoders, which is what the
             # real platform can know. Isaac's own chassis pose is ground
             # truth and publishes on /ground_truth/odom instead.
@@ -302,5 +306,15 @@ def generate_launch_description():
                                           '"domain": 47811 + ROS_DOMAIN_ID (domains 0-101; '
                                           '47811 with no domain set), for stacks side by '
                                           'side on one machine.'),
+        DeclareLaunchArgument('arc_steering_inner_angle', default_value='true',
+                              description='The steering value the simulated driver sends '
+                                          'for an arc, as the base driver\'s parameter of '
+                                          'the same name. true (default): the inner wheels\' '
+                                          'angle, so the base turns about the commanded '
+                                          'radius (0.542 m for a radius from 0.4764 m, '
+                                          'below which it spins, to 0.542 m: the driver\'s '
+                                          'clamp). false: the central angle, as the driver '
+                                          'did before, so the base turns about the radius '
+                                          'plus half the track. Used with drive_base:=true.'),
         OpaqueFunction(function=launch_setup),
     ])

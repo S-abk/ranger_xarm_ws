@@ -172,6 +172,7 @@ def generate_launch_description():
             'can_device': lc('can_device'),
             'update_rate': lc('update_rate'),
             'publish_odom_tf': lc('publish_odom_tf'),
+            'arc_steering_inner_angle': lc('arc_steering_inner_angle'),
             'odom_frame': 'odom',
             'base_frame': 'base_footprint',
             'odom_topic': 'odom',
@@ -255,6 +256,11 @@ def generate_launch_description():
         DeclareLaunchArgument('can_device', default_value='can0'),
         DeclareLaunchArgument('update_rate', default_value='50'),
         DeclareLaunchArgument('publish_odom_tf', default_value='true'),
+        DeclareLaunchArgument(
+            'arc_steering_inner_angle', default_value='true',
+            description='With the base on: arcs at the commanded radius (true) or as the '
+                        'base driver sent them before (false: about the radius plus half the '
+                        'track). See ranger_xarm_bringup ranger_driver.launch.py.'),
         DeclareLaunchArgument(
             'planning_frame', default_value='odom', choices=['odom', 'base_footprint'],
             description='With the base on: where MoveIt plans. odom keeps the obstacle map in '

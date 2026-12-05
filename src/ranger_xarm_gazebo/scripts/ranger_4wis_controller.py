@@ -164,12 +164,21 @@ class Ranger4WIS(Node):
                                ParameterDescriptor(dynamic_typing=True))
         self.declare_parameter('max_steer_ackermann', 0.601,
                                ParameterDescriptor(dynamic_typing=True))
-        # The driver sends atan((l/2)/R) as the steering angle, and its own
-        # odometry reads the robot's steering angle back as the INNER wheel's
-        # (ConvertInnerAngleToCentral). If the firmware realises it as the
-        # inner angle, the base turns about R + track/2, not R. Assumed so;
-        # the firmware is closed, so check it on the real robot.
+        # The firmware puts the inner wheels at the steering value it is sent
+        # (measured on the real base, 2026-12-03: 0.292-0.293 rad inner,
+        # 0.205-0.206 outer for an inner value of 0.293), so a value s turns
+        # the base about (l/2)/tan(s) + track/2. False models a firmware that
+        # would take s as the central angle.
         self.declare_parameter('ackermann_steer_is_inner', True)
+        # Which value the driver sends for an arc of radius R: true (the
+        # driver's default since its parameter of the same name was made
+        # true) the inner wheels' angle atan((l/2)/(R - track/2)), so the
+        # base turns about R; false the central angle atan((l/2)/R), as the
+        # driver did before, so it turns about R + track/2. Either is then
+        # bounded at 40 deg and clamped to max_steer_ackermann, as the
+        # driver does: with true, a radius from min_turn_radius (0.4764 m,
+        # below it the base spins in place) to 0.542 m turns at 0.542 m.
+        self.declare_parameter('arc_steering_inner_angle', True)
         # 'effort' closes the speed loop here and sends torque. 'velocity'
         # sends the wheel speed straight through to a simulator whose joint
         # velocity drive is a torque-limited actuator, which then closes the
@@ -219,6 +228,7 @@ class Ranger4WIS(Node):
         self.min_turn_radius = float(self.get_parameter('min_turn_radius').value)
         self.max_steer_ack = float(self.get_parameter('max_steer_ackermann').value)
         self.steer_is_inner = bool(self.get_parameter('ackermann_steer_is_inner').value)
+        self.arc_inner_angle = bool(self.get_parameter('arc_steering_inner_angle').value)
         self.steer_mode = 'stop'
         self.last_cmd_speeds = [0.0] * len(CORNERS)
         if self.gate_mode not in ('common', 'per_wheel'):
@@ -280,6 +290,8 @@ class Ranger4WIS(Node):
                f'wheel accel {self.max_accel:g} m/s^2' if self.mode == 'velocity' else '')
             + f', steer deadband {self.steer_deadband:g} m/s, '
               f'fold hysteresis {math.degrees(self.fold_hyst):g} deg, modes {self.steer_modes}'
+            + (f', arc_steering_inner_angle {str(self.arc_inner_angle).lower()}'
+               if self.steer_modes == 'agilex' else '')
             + f'): r={self.r} half_wheelbase={lx} half_track={ly}')
 
     def _on_cmd(self, msg):
@@ -378,28 +390,12 @@ class Ranger4WIS(Node):
         return out
 
     def _agilex_twist(self, vx, vy, wz):
-        """The body twist the real Ranger executes for (vx, vy, wz).
-
-        Mirrors ranger_ros2's TwistCmdCallback mode choice and limits, then
-        the firmware's dual-Ackermann turn about the lateral axis."""
-        if vy != 0.0:                                   # parallel: angular ignored
-            self.steer_mode = 'parallel'
-            return vx, vy, 0.0
-        if abs(wz) < 1e-6:
-            self.steer_mode = 'ackermann' if vx != 0.0 else 'stop'
-            return vx, 0.0, 0.0
-        radius = abs(vx) / abs(wz)
-        if radius < self.min_turn_radius:               # spinning: linear ignored
-            self.steer_mode = 'spinning'
-            return 0.0, 0.0, wz
-        self.steer_mode = 'ackermann'
-        half = self.ag_l / 2.0
-        steer = min(math.atan(half / radius), self.max_steer_ack, math.radians(40.0))
-        r_turn = half / math.tan(steer)
-        if self.steer_is_inner:
-            r_turn += self.ag_w / 2.0
-        k = 1.0 if wz * vx >= 0.0 else -1.0
-        return vx, 0.0, k * abs(vx) / r_turn
+        """The body twist the real Ranger executes for (vx, vy, wz)."""
+        vx, vy, wz, self.steer_mode = agilex_twist(
+            vx, vy, wz, wheelbase=self.ag_l, track=self.ag_w,
+            min_turn_radius=self.min_turn_radius, max_steer=self.max_steer_ack,
+            steer_is_inner=self.steer_is_inner, arc_inner_angle=self.arc_inner_angle)
+        return vx, vy, wz
 
     def _tick(self):
         now = self.get_clock().now()
@@ -487,6 +483,36 @@ class Ranger4WIS(Node):
 
         self.steer_pub.publish(Float64MultiArray(data=steers))
         self.wheel_pub.publish(Float64MultiArray(data=speeds))
+
+
+def agilex_twist(vx, vy, wz, *, wheelbase, track, min_turn_radius, max_steer,
+                 steer_is_inner, arc_inner_angle):
+    """The body twist the real Ranger executes for (vx, vy, wz), and its mode.
+
+    Mirrors ranger_ros2's mode choice and limits (CommandFromTwist and
+    ArcSteeringAngle), then the firmware's dual-Ackermann turn about the
+    lateral axis. Returns (vx, vy, wz, mode), mode one of 'parallel',
+    'ackermann', 'stop' or 'spinning'. Pure: no ROS."""
+    if vy != 0.0:                                   # parallel: angular ignored
+        return vx, vy, 0.0, 'parallel'
+    if abs(wz) < 1e-6:
+        return vx, 0.0, 0.0, ('ackermann' if vx != 0.0 else 'stop')
+    radius = abs(vx) / abs(wz)
+    if radius < min_turn_radius:                    # spinning: linear ignored
+        return 0.0, 0.0, wz, 'spinning'
+    half = wheelbase / 2.0
+    if arc_inner_angle:                             # the inner wheels' angle for R
+        angle = math.atan2(half, radius - track / 2.0)
+    else:                                           # the central angle for R
+        angle = math.atan(half / radius)
+    steer = min(angle, max_steer, math.radians(40.0))
+    r_turn = half / math.tan(steer)
+    if steer_is_inner:
+        r_turn += track / 2.0
+    # The driver signs the steering by wz * vx, so the base turns with the
+    # sign of wz whether it drives forward or backward (on the robot,
+    # 2026-12-03, in both backward arcs).
+    return vx, 0.0, math.copysign(abs(vx) / r_turn, wz), 'ackermann'
 
 
 def _gate_factor(target, measured, power):

@@ -32,6 +32,11 @@ export ROS_DOMAIN_ID=${SMOKE_DOMAIN_ID:-42} ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALH
 export GZ_PARTITION=ranger_xarm_obstacle_$$
 source "$WS/install/setup.bash" || { echo "build the workspace first: $WS/install"; exit 2; }
 
+# The ROS daemon serves everyone on this domain: stop it at the end only if
+# it was not already running when this script started.
+DAEMON_WAS_UP=
+ros2 daemon status 2>/dev/null | grep -q "is running" && DAEMON_WAS_UP=1
+
 PG= MG=
 stop() {
   [ -z "$PG" ] && return
@@ -44,7 +49,7 @@ stop() {
   pkill -9 -f "gz sim.*$GZ_PARTITION" 2>/dev/null
   PG= MG=
 }
-trap 'stop; ros2 daemon stop >/dev/null 2>&1' EXIT
+trap 'stop; [ -n "$DAEMON_WAS_UP" ] || ros2 daemon stop >/dev/null 2>&1' EXIT
 
 rc=0
 for v in $VARIANTS; do

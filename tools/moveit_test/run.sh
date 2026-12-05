@@ -31,6 +31,11 @@ fi
 # The ROS setup files read unset variables, so no `set -u` before this.
 source "$WS/install/setup.bash" || { echo "build the workspace first: $WS/install"; exit 2; }
 
+# The ROS daemon serves everyone on this domain: stop it at the end only if
+# it was not already running when this script started.
+DAEMON_WAS_UP=
+ros2 daemon status 2>/dev/null | grep -q "is running" && DAEMON_WAS_UP=1
+
 GROUPS_=()
 stop() {
   for g in "${GROUPS_[@]}"; do kill -INT -- -"$g" 2>/dev/null; done
@@ -42,7 +47,7 @@ stop() {
   pkill -9 -f "gz sim.*$GZ_PARTITION" 2>/dev/null   # gz can outlive its launch
   GROUPS_=()
 }
-trap 'stop; ros2 daemon stop >/dev/null 2>&1' EXIT
+trap 'stop; [ -n "$DAEMON_WAS_UP" ] || ros2 daemon stop >/dev/null 2>&1' EXIT
 start() { local log=$1; shift; setsid "$@" > "$LOG_DIR/$log" 2>&1 & GROUPS_+=($!); }
 # wait_for <seconds> <what> <log> <shell test>
 wait_for() {

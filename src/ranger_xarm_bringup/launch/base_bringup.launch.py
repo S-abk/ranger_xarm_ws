@@ -51,6 +51,7 @@ def generate_launch_description():
             # false hands odom -> base_footprint to the filter
             # (ekf_odom_imu.launch.py), which must then be started.
             'publish_odom_tf': LaunchConfiguration('publish_odom_tf'),
+            'arc_steering_inner_angle': LaunchConfiguration('arc_steering_inner_angle'),
             'odom_frame': 'odom',
             'base_frame': 'base_footprint',
             'odom_topic': 'odom',
@@ -81,6 +82,11 @@ def generate_launch_description():
             'publish_odom_tf', default_value='true',
             description='The driver publishes odom -> base_footprint. Set false only with the '
                         'filter (ekf_odom_imu.launch.py) running, which then owns it.'),
+        DeclareLaunchArgument(
+            'arc_steering_inner_angle', default_value='true',
+            description='Arcs at the commanded radius (true) or as the base driver sent them '
+                        'before (false: about the radius plus half the track). See '
+                        'ranger_driver.launch.py.'),
         DeclareLaunchArgument('use_xarm', default_value='false',
                               description='Base-only bringup defaults to no manipulator state.'),
         DeclareLaunchArgument('enable_deadman', default_value='true'),
