@@ -360,8 +360,10 @@ Isaac's smoke test drives forward, crab and spin.
 2026-12-04 · **Fixed:** 2026-12-04.
 
 From the steering modes (2026-09-28) to this fix, with either arc setting,
-the simulated controller turned a reverse arc (`linear.x` < 0,
-`angular.z` ≠ 0) the wrong way: it returned the turn rate as
+the simulated controller (Gazebo and Isaac use the same one) turned a
+reverse arc the wrong way: `linear.x` < 0, `linear.y` = 0, and a radius
+|vx| / |wz| of at least 0.4764 m (below it the base spins in place). It
+returned the turn rate as
 |vx| / r times the sign of wz · vx. The base driver signs its steering by
 wz · vx, so the real base turns with the sign of `angular.z` forward and
 backward. On the robot on 2026-12-03 it turned with the sign of wz in both
@@ -369,14 +371,15 @@ backward arcs. The turn rate now takes the sign of wz, and its magnitude is
 unchanged.
 
 Gazebo, `empty_ground`, one reverse arc from rest (`arc_probe.py rev 0
--0.30 0 0.40`: 0.75 m backward, turning left):
+-0.30 0 0.40`: 0.75 m backward, commanded to yaw counter-clockwise):
 
 | | yaw rate, ground truth | heading over 6 s (commanded +137.5 deg) |
 | --- | --- | --- |
 | before the fix | -0.400 rad/s (-100 % of the command) | -135.7 deg |
 | after the fix | +0.400 rad/s (100 %) | +135.8 deg |
 
-No recorded result in this file or a README used a reverse arc. The arcs
+No recorded simulation result in this file or a README used a reverse arc
+(the robot's backward arcs of 2026-12-03 are not simulation). The arcs
 of `arc_probe.py`, `crab_timeline.py` and the sweeps' scored drive
 (`ekf_score.py`) are forward; the smoke and obstacle-map probes send no arc.
 
@@ -465,7 +468,8 @@ This is not the fault in the next entry. That one had `base_footprint` under `ba
 ## Backlog: small faults in the checks' own output
 
 - **Smoke test readiness** (`tools/smoke_test/gazebo.sh`, `scenario`): `grep -q "$ready .*active"` also matches `inactive`. On 2026-12-04 a base run whose simulation never stepped printed "controllers active after 18 s" while no controller had been switched on. Match the state as a word (`" active"`).
-- **`tools/smoke_test/probe.py`** stops with `KeyError: 'js'` (line 242) when no joint state arrived at all, after printing its failures. The run still fails, with a traceback in place of a line.- **Obstacle-map check, T5 label** (`tools/smoke_test/obstacle_probe.py`). With no map at all (the welded control), T5 fails because there was no first map, but its line prints only the ratios, `[0.0, 0.0] (<= 0.1)`, beside FAIL. The line should say "no map".
+- **`tools/smoke_test/probe.py`** stops with `KeyError: 'js'` (line 242) when no joint state arrived at all, after printing its failures. The run still fails, with a traceback in place of a line.
+- **Obstacle-map check, T5 label** (`tools/smoke_test/obstacle_probe.py`). With no map at all (the welded control), T5 fails because there was no first map, but its line prints only the ratios, `[0.0, 0.0] (<= 0.1)`, beside FAIL. The line should say "no map".
 - **NumPy warning in the obstacle-map check** (`tools/smoke_test/octomap_cells.py`, `apply`): `RuntimeWarning: invalid value encountered in matmul`, in every run. It most likely comes from non-finite cloud points: the cloud is read with `skip_nans=True`, which does not drop infinities. Not confirmed. Drop non-finite points before transforming.
 - **`ranger_xarm_sensors` test `test_robot_includes_this_packages_camera_launch`** fails unless the workspace is built with `--symlink-install`. It compares the resolved camera launch path with the source tree, and a plain install copies the file. Also fails on `main`. Compare against the installed share directory instead, or skip without a symlink install.
 
