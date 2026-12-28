@@ -84,7 +84,6 @@ ap.add_argument('--spawn', default=None,
 ap.add_argument('--no-contacts', action='store_true',
                 help='do not report what the robot touches (isaac_contacts.py; '
                      'published as /ground_truth/contacts by isaac_contact_relay.py).')
-ap.add_argument('--contacts-port', type=int, default=47811)
 ap.add_argument('--wheel-damping', type=float, default=0.0,
                 help='damping of the wheel velocity drives, USD units (per degree). '
                      '0 keeps the converter\'s 625. Raising it (10000, or a force '
@@ -391,7 +390,7 @@ if not args.no_contacts:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import isaac_contacts
     contacts = isaac_contacts.ContactReporter(
-        stage.get_current_stage(), args.stage_path, port=args.contacts_port)
+        stage.get_current_stage(), args.stage_path)
 
 simulation_app.update()
 simulation_context.initialize_physics()

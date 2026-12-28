@@ -11,12 +11,13 @@ Ground is a list of prim roots (by default the ground plane isaac_bringup.py
 adds): the wheels touch it all the time. Anything else counts, wheels
 included (a wheel against a wall is a collision too).
 
-Isaac runs its own Python 3.11, and the system's Jazzy rclpy is built for
-3.12; the bridge's bundled rclpy only works if its libraries replace the
-system ones for the whole process, bridge included. So this does not
-publish itself: it sends one JSON datagram per step, while anything is
-touching, to a UDP port on localhost, and isaac_contact_relay.py (system
-ROS, started by control.launch.py) publishes it as /ground_truth/contacts.
+This does not publish itself, so as not to load an rclpy beside the bridge
+in Isaac's process: it sends one JSON datagram per step, while anything is
+touching, to a local socket, and isaac_contact_relay.py (system ROS,
+started by control.launch.py) publishes it as /ground_truth/contacts.
+The socket is a Unix one named after the user and ROS_DOMAIN_ID, so two
+simulations on one machine do not get each other's collisions; a fixed UDP
+port did exactly that.
 A datagram with an empty list marks the end of a contact.
 
     {"t": <sim time s>, "contacts": [
@@ -26,18 +27,23 @@ A datagram with an empty list marks the end of a contact.
          "p": [x, y, z]}, ...]}
 """
 import json
+import os
 import socket
 
 from omni.physx import get_physx_simulation_interface
 from omni.physx.bindings._physx import ContactEventType
 from pxr import PhysicsSchemaTools, PhysxSchema, Usd, UsdPhysics
 
-DEFAULT_PORT = 47811
 GROUND = ('/groundPlane',)
 
 
+def socket_address():
+    """Abstract Unix socket (no file). Must match isaac_contact_relay.py."""
+    return f"\0ranger_xarm_contacts/{os.getuid()}/{int(os.environ.get('ROS_DOMAIN_ID') or 0)}"
+
+
 class ContactReporter:
-    def __init__(self, stage, robot_root, ground=GROUND, port=DEFAULT_PORT):
+    def __init__(self, stage, robot_root, ground=GROUND):
         self.robot_root = robot_root.rstrip('/') + '/'
         self.ground = tuple(g.rstrip('/') for g in ground)
         self.bodies = []
@@ -47,12 +53,13 @@ class ContactReporter:
                 api.CreateThresholdAttr().Set(0.0)    # report every contact
                 self.bodies.append(str(prim.GetPath()))
         self.sim = get_physx_simulation_interface()
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.addr = ('127.0.0.1', port)
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self.sock.setblocking(False)    # a stuck relay must not stall physics
+        self.addr = socket_address()
         self.paths = {}          # PhysX int path -> str
         self.touching = False
         print(f'[contacts] reporting contacts of {len(self.bodies)} robot bodies '
-              f'(ignoring {", ".join(self.ground)}) to udp://127.0.0.1:{port}', flush=True)
+              f'(ignoring {", ".join(self.ground)}) to {self.addr[1:]}', flush=True)
 
     def _path(self, i):
         p = self.paths.get(i)

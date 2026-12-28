@@ -405,10 +405,9 @@ and an empty list when it ends; each new contact is also logged as a
 warning. The first message of a contact can carry no point and 0 N (PhysX
 reports the pair a step before its contact data).
 
-It goes through UDP (`--contacts-port`, 47811) because Isaac runs Python
-3.11 and the system's Jazzy rclpy is built for 3.12. The bridge's bundled
-rclpy aborts on the system's message libraries, and replacing them for the
-whole process would swap the bridge's Fast DDS too.
+Isaac hands them to the relay over a local socket named after the user and
+`ROS_DOMAIN_ID`, so several simulations can run on one machine. Start both
+with the same `ROS_DOMAIN_ID`, which ROS needs anyway.
 
 ## Sensors
 
