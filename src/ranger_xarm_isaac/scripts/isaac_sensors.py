@@ -50,7 +50,8 @@ from pxr import Gf, Sdf, UsdGeom
 OUSTER_LIDAR_Z = 0.03618
 # Isaac ships genuine Ouster profiles; this is the OS0 at 128 channels,
 # 10 Hz, 1024 azimuth steps, which is the platform's configuration.
-OUSTER_CONFIG = 'OS0_REV7_128ch10hz1024res'
+OUSTER_CONFIG = 'OS0'
+OUSTER_VARIANT = 'OS0_REV7_128ch10hz1024res'
 # There is no A1M8 among Isaac's lidars, so the A1M8 is built by taking a
 # genuine 2D prim and writing this platform's numbers onto it. See
 # _apply_profile for why it cannot simply be named.
@@ -139,13 +140,20 @@ def _apply_profile(prim, profile):
             value = float(value)
         attr.Set(value)
         applied.append(f'{key}={value}')
+        # 6.x renders each sensor on its own tick. It has to match the scan
+        # rate: left at the asset's 10 Hz, a 6 Hz scan came out at 2 Hz.
+        # Matched, it is 4: every third scan is still missing, cause unknown.
+        if key == 'scanRateBaseHz':
+            tick = prim.GetAttribute('omni:sensor:tickRate')
+            if tick:
+                tick.Set(float(value))
     if missing:
         print(f'[sensors]   no such attribute: {missing}', flush=True)
     print(f'[sensors]   profile: {", ".join(applied)}', flush=True)
 
 
 def add_rtx_lidar(stage, link_name, child, config, translate=None, yaw_deg=0.0,
-                  profile_json=None):
+                  profile_json=None, variant=None):
     """Create an RTX lidar as a child of a URDF link's prim."""
     parent = _find_link(stage, link_name)
     if parent is None:
@@ -156,6 +164,7 @@ def add_rtx_lidar(stage, link_name, child, config, translate=None, yaw_deg=0.0,
         path=child,
         parent=parent,
         config=config,
+        **({'variant': variant} if variant else {}),
         translation=Gf.Vec3d(*(translate or (0.0, 0.0, 0.0))),
         orientation=Gf.Quatd(Gf.Rotation(Gf.Vec3d(0, 0, 1), yaw_deg).GetQuat()),
     )
@@ -172,15 +181,15 @@ def add_imu(stage, link_name, child, translate=None):
     if parent is None:
         print(f'[sensors] no prim for link {link_name}; skipping {child}', flush=True)
         return None
-    _, prim = omni.kit.commands.execute(
-        'IsaacSensorCreateImuSensor',
-        path=child,
-        parent=parent,
-        translation=Gf.Vec3d(*(translate or (0.0, 0.0, 0.0))),
-        orientation=Gf.Quatd(1, 0, 0, 0),
-    )
-    print(f'[sensors] imu -> {prim.GetPath()}', flush=True)
-    return prim.GetPath().pathString
+    from isaacsim.core.utils.extensions import enable_extension
+    enable_extension('isaacsim.sensors.experimental.physics')
+    enable_extension('isaacsim.sensors.physics.nodes')   # IsaacReadIMU
+    from isaacsim.sensors.experimental.physics import IMU
+    path = f'{parent}/{child}'
+    IMU.create(path, translations=[list(translate or (0.0, 0.0, 0.0))],
+               orientations=[[1.0, 0.0, 0.0, 0.0]])
+    print(f'[sensors] imu -> {path}', flush=True)
+    return path
 
 
 # D435 colour stream: 69 deg horizontal FOV. focal = (aperture/2) /

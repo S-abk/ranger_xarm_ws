@@ -107,7 +107,7 @@ ros2 launch ranger_xarm_moveit_config fake_execution.launch.py  # mock execution
 ## Isaac Sim
 
 `ranger_xarm_isaac` runs the same robot in NVIDIA Isaac Sim (verified on
-5.1.0). The USD is generated from the xacro, never
+6.3.0). The USD is generated from the xacro, never
 committed; the arm, gripper and 4WIS base are driven through ros2_control's
 topic-based hardware interface (`topic_based_hardware_interfaces`, pulled by
 `ranger_xarm.repos`), and the Ouster OS0 (with its IMU), RPLIDAR A1M8 and

@@ -12,6 +12,7 @@ install(DIRECTORY launch config
 install(PROGRAMS
   scripts/urdf_to_usd.py
   scripts/isaac_bringup.py
+  scripts/isaac_gpu.py
   scripts/joint_state_effort_filter.py
   scripts/joint_command_merger.py
   scripts/isaac_sensors.py

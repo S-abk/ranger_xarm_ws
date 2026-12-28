@@ -23,8 +23,10 @@ than xacro files, since those do not show up as mtimes.
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 
 try:
     from ament_index_python.packages import get_package_share_directory
@@ -101,6 +103,76 @@ def expand_xacro(xacro_file, xacro_args):
     if out.returncode != 0:
         sys.exit(f'xacro failed:\n{out.stderr}')
     return out.stdout
+
+
+def add_frame_inertias(urdf_text):
+    """Give links that are only frames a negligible mass.
+
+    The 6.x importer makes a rigid body only of a link with an inertial or a
+    collision (5.1's made one of every link). base_footprint, base_link and
+    xarm_mount_link have neither, and every joint on them is then attached
+    to the world instead: the robot comes apart into eleven articulations,
+    each corner and the arm base pinned in place, and nothing warns about it.
+
+    Frames at the end of a chain (os_sensor, d435_link) are left alone: they
+    come through as plain transforms, whereas given a mass the importer folds
+    them into their parent and the sensors have nothing to attach to.
+
+    Only the temporary expanded copy is changed, as in resolve_package_uris.
+    """
+    root = ET.fromstring(urdf_text)
+    parents = {j.find('parent').get('link') for j in root.findall('joint')}
+    frames = []
+    for link in root.findall('link'):
+        if (link.find('inertial') is not None or link.find('collision') is not None
+                or link.get('name') not in parents):
+            continue
+        inertial = ET.SubElement(link, 'inertial')
+        ET.SubElement(inertial, 'mass', value='0.001')
+        ET.SubElement(inertial, 'inertia', ixx='1e-6', iyy='1e-6', izz='1e-6',
+                      ixy='0', ixz='0', iyz='0')
+        frames.append(link.get('name'))
+    print(f'negligible mass on {len(frames)} frame-only links: {", ".join(frames)}')
+    return ET.tostring(root, encoding='unicode')
+
+
+def rooted_at_world(urdf_text):
+    """Whether the URDF welds itself down (fix_base_to_world, the default)."""
+    root = ET.fromstring(urdf_text)
+    children = {j.find('child').get('link') for j in root.findall('joint')}
+    return [link.get('name') for link in root.findall('link')
+            if link.get('name') not in children] == ['world']
+
+
+def _set_joint_drives(stage, urdf_text, UsdPhysics):
+    """Give every joint the position drive Isaac Sim 5.1's importer gave it.
+
+    An acceleration drive of stiffness 625 per degree, damped by the joint's
+    own <dynamics damping>. The 6.x importer leaves the gains at zero, and a
+    joint with no drive ignores its position target. The damping defaults in
+    isaac_bringup.py were tuned against these numbers.
+    """
+    # Direct children only: <ros2_control> has <joint> elements of the same
+    # names, without the dynamics.
+    damping = {}
+    for joint in ET.fromstring(urdf_text).findall('joint'):
+        d = joint.find('dynamics')
+        damping[joint.get('name')] = float(d.get('damping', 0.0)) if d is not None else 0.0
+    n = 0
+    for prim in stage.Traverse():
+        kind = ('angular' if prim.IsA(UsdPhysics.RevoluteJoint) else
+                'linear' if prim.IsA(UsdPhysics.PrismaticJoint) else None)
+        if kind is None:
+            continue
+        drive = UsdPhysics.DriveAPI.Apply(prim, kind)
+        drive.CreateTypeAttr('acceleration')
+        drive.CreateStiffnessAttr(625.0)
+        drive.CreateDampingAttr(damping.get(prim.GetName(), 0.0))
+        drive.CreateTargetPositionAttr(0.0)
+        n += 1
+    print(f'position drives on {n} joints')
+    if not n:
+        print('  WARNING: no joints found; the robot will not hold a position')
 
 
 def _add_mimic_drives(out_stage, urdf_text, UsdPhysics):
@@ -232,7 +304,7 @@ def _make_suspension_springs(out_stage, urdf_text, UsdPhysics):
                       for n in done[:1]) + (' ...' if len(done) > 1 else ''))
 
 
-def _set_wheel_friction(out_usd, mu, Usd, UsdPhysics):
+def _set_wheel_friction(stage, mu, UsdPhysics):
     """Bind a physics material to the tyre colliders.
 
     The importer cannot carry this from the xacro. `ranger_wheels.xacro`
@@ -247,21 +319,10 @@ def _set_wheel_friction(out_usd, mu, Usd, UsdPhysics):
     if not mu:
         return
     from pxr import UsdShade
-    # The colliders are not on the top-level stage. The importer splits
-    # its output into <name>.usd plus configuration/<name>_base.usd and
-    # configuration/<name>_physics.usd, and traversing the top layer
-    # reaches none of the collision prims -- it returns zero, which reads
-    # exactly like "no wheels" rather than "wrong stage". Open the physics
-    # layer directly.
-    stem = os.path.splitext(os.path.basename(out_usd))[0]
-    phys_usd = os.path.join(os.path.dirname(out_usd), 'configuration',
-                            f'{stem}_physics.usd')
-    if not os.path.exists(phys_usd):
-        print(f'  WARNING: no physics layer at {phys_usd}; '
-              'wheels keep PhysX defaults (0.5)')
-        return
-    stage = Usd.Stage.Open(phys_usd)
-    material = UsdShade.Material.Define(stage, '/TyrePhysics/TyreMaterial')
+    # Under the robot's own prim: a reference to the USD only brings in its
+    # defaultPrim, so a material anywhere else would be left behind.
+    material = UsdShade.Material.Define(
+        stage, stage.GetDefaultPrim().GetPath().AppendPath('TyrePhysics/TyreMaterial'))
     phys = UsdPhysics.MaterialAPI.Apply(material.GetPrim())
     phys.CreateStaticFrictionAttr().Set(mu)
     phys.CreateDynamicFrictionAttr().Set(mu)
@@ -283,10 +344,9 @@ def _set_wheel_friction(out_usd, mu, Usd, UsdPhysics):
     if not bound:
         print('  WARNING: no tyre colliders matched; wheels keep PhysX '
               'defaults (0.5)')
-    stage.GetRootLayer().Save()
 
 
-def _set_wheel_contact_offsets(out_usd, contact, rest, Usd, UsdPhysics):
+def _set_wheel_contact_offsets(stage, contact, rest, UsdPhysics):
     """Author PhysX contact/rest offsets on the tyre colliders.
 
     These have no dartsim equivalent, so they are one place the two
@@ -294,20 +354,10 @@ def _set_wheel_contact_offsets(out_usd, contact, rest, Usd, UsdPhysics):
     unset, so they fall back to the scene default -- a contact offset of a
     couple of centimetres, which generates contacts well before touch and
     holds them after. dartsim has no such skin.
-
-    Same sub-layer caveat as the friction: the colliders are not on the
-    top-level stage.
     """
     if contact is None and rest is None:
         return
     from pxr import PhysxSchema
-    stem = os.path.splitext(os.path.basename(out_usd))[0]
-    phys_usd = os.path.join(os.path.dirname(out_usd), 'configuration',
-                            f'{stem}_physics.usd')
-    if not os.path.exists(phys_usd):
-        print(f'  WARNING: no physics layer at {phys_usd}; offsets not set')
-        return
-    stage = Usd.Stage.Open(phys_usd)
     n = 0
     for prim in stage.Traverse():
         path = str(prim.GetPath())
@@ -322,7 +372,6 @@ def _set_wheel_contact_offsets(out_usd, contact, rest, Usd, UsdPhysics):
     print(f'wheel contact offsets: contact={contact} rest={rest} on {n} colliders')
     if not n:
         print('  WARNING: no tyre colliders matched; offsets left at scene default')
-    stage.GetRootLayer().Save()
 
 
 def main():
@@ -384,69 +433,67 @@ def main():
     # rather than into a temp dir; package:// resolution depends on it.
     tmp_urdf = os.path.join(os.path.dirname(out_usd), 'ranger_xarm.expanded.urdf')
     with open(tmp_urdf, 'w') as f:
-        f.write(urdf_text)
+        f.write(add_frame_inertias(urdf_text))
 
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from isaac_gpu import one_gpu
     # Kit has to be up before any omni import resolves.
     from isaacsim import SimulationApp
-    kit = SimulationApp({'headless': True})
+    kit = SimulationApp({'headless': True, **one_gpu()})
 
-    import omni.kit.commands
+    from isaacsim.asset.importer.urdf import URDFImporter, URDFImporterConfig
+    from pxr import Sdf, Usd, UsdPhysics
 
-    status, cfg = omni.kit.commands.execute('URDFCreateImportConfig')
-    # merge_fixed_joints stays False on purpose. The platform is mostly
-    # fixed joints (sensors, gantry, pedestal) and merging them collapses
-    # exactly the frames the rest of the stack refers to by name.
-    cfg.merge_fixed_joints = False
-    cfg.import_inertia_tensor = True
-    cfg.fix_base = args.fix_base
-    cfg.distance_scale = 1.0
-    cfg.convex_decomp = False
-
-    # Joint drives. Without these the importer leaves joints weakly driven
-    # or undriven, and a position target sent by the articulation
-    # controller is simply ignored: the joint reports whatever physics
-    # left it at. The arm masks this because its links are heavy and its
-    # targets barely move; the gripper does not, and its follower joints
-    # sit wherever contact puts them.
-    # 1 = position drive.
-    cfg.set_default_drive_type(1)
-    cfg.set_default_drive_strength(1e5)
-    cfg.set_default_position_drive_damping(1e3)
-
-    robot = omni.kit.commands.execute('URDFParseFile', urdf_path=tmp_urdf,
-                                      import_config=cfg)[1]
-    prim_path = omni.kit.commands.execute(
-        'URDFImportRobot',
+    # The importer picks its own file name, <usd_path>/<robot>/<robot>.usda,
+    # and moves on to <robot>_1 if that exists. Give it a directory of its
+    # own, cleared first, so a rebuild cannot leave the old robot in place.
+    import_dir = os.path.splitext(out_usd)[0] + '_import'
+    shutil.rmtree(import_dir, ignore_errors=True)
+    robot_usd = URDFImporter(URDFImporterConfig(
         urdf_path=tmp_urdf,
-        urdf_robot=robot,
-        import_config=cfg,
-        dest_path=out_usd,
-        get_articulation_root=True,
-    )[1]
+        usd_path=import_dir,
+        # False on purpose. The platform is mostly fixed joints (sensors,
+        # gantry, pedestal) and merging them collapses exactly the frames
+        # the rest of the stack refers to by name.
+        merge_fixed_joints=False,
+        # Never left to the importer's default, which welds every robot to
+        # the world: the wheels then turn and the base goes nowhere.
+        fix_base=args.fix_base or rooted_at_world(urdf_text),
+        # One layer holding everything, rather than a layered asset package:
+        # the edits below have to reach the colliders and the joints.
+        run_asset_transformer=False,
+    )).import_urdf()
 
-    # The importer writes the USD without a defaultPrim. Referencing such a
-    # layer resolves to nothing, and Isaac then reports the far less obvious
-    # "Prim /ranger_xarm is not an articulation" rather than anything about a
-    # missing prim. Set it so the layer can be referenced by path alone.
-    from pxr import Usd, UsdPhysics
-    out_stage = Usd.Stage.Open(out_usd)
-    _add_mimic_drives(out_stage, urdf_text, UsdPhysics)
-    _make_velocity_drives(out_stage, args.velocity_drive_joints, UsdPhysics)
-    _make_suspension_springs(out_stage, urdf_text, UsdPhysics)
-    _set_wheel_friction(out_usd, args.wheel_mu, Usd, UsdPhysics)
-    _set_wheel_contact_offsets(out_usd, args.wheel_contact_offset,
-                               args.wheel_rest_offset, Usd, UsdPhysics)
-    roots = list(out_stage.GetPseudoRoot().GetChildren())
-    if roots and not out_stage.HasDefaultPrim():
-        out_stage.SetDefaultPrim(roots[0])
-        out_stage.GetRootLayer().Save()
-        print(f'set defaultPrim: {roots[0].GetPath()}')
-    # The drive, friction and spring edits above are opinions in the root
-    # layer; save them whether or not the defaultPrim needed setting.
-    out_stage.GetRootLayer().Save()
+    stage = Usd.Stage.Open(robot_usd)
+    _set_joint_drives(stage, urdf_text, UsdPhysics)
+    _add_mimic_drives(stage, urdf_text, UsdPhysics)
+    _make_velocity_drives(stage, args.velocity_drive_joints, UsdPhysics)
+    _make_suspension_springs(stage, urdf_text, UsdPhysics)
+    _set_wheel_friction(stage, args.wheel_mu, UsdPhysics)
+    _set_wheel_contact_offsets(stage, args.wheel_contact_offset,
+                               args.wheel_rest_offset, UsdPhysics)
+    stage.GetRootLayer().Save()
+    roots = [str(p.GetPath()) for p in stage.Traverse()
+             if p.HasAPI(UsdPhysics.ArticulationRootAPI)]
+
+    # The path callers asked for: a thin layer over the imported robot.
+    if os.path.exists(out_usd):
+        os.remove(out_usd)
+    layer = Sdf.Layer.CreateNew(out_usd)
+    layer.subLayerPaths.append('./' + os.path.relpath(robot_usd, os.path.dirname(out_usd)))
+    out_stage = Usd.Stage.Open(layer)
+    # defaultPrim and the stage units are read from the root layer only, so
+    # they do not come through the sublayer.
+    out_stage.SetDefaultPrim(out_stage.GetPrimAtPath(stage.GetDefaultPrim().GetPath()))
+    for key in ('metersPerUnit', 'kilogramsPerUnit', 'upAxis'):
+        out_stage.SetMetadata(key, stage.GetMetadata(key))
+    layer.Save()
 
     print(f'wrote {out_usd}')
-    print(f'articulation root: {prim_path}')
+    print(f'articulation root: {", ".join(roots) or "NONE"}')
+    if len(roots) != 1:
+        print(f'  WARNING: {len(roots)} articulation roots, expected 1: '
+              'the robot is in pieces')
     kit.close()
 
 

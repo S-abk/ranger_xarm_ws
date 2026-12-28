@@ -124,11 +124,14 @@ if not os.path.exists(usd_path):
         f'    $ISAACSIM_PYTHON_EXE {isaac_share}/../../lib/ranger_xarm_isaac/urdf_to_usd.py'
     )
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from isaac_gpu import one_gpu  # noqa: E402
 from isaacsim import SimulationApp  # noqa: E402  (must precede any omni import)
 
 simulation_app = SimulationApp({
     'renderer': 'RaytracedLighting',
     'headless': args.headless or args.stream,
+    **one_gpu(),
     # streamed: keep the UI (headless hides it by default), sized as in
     # NVIDIA's standalone livestream sample
     **({'hide_ui': False, 'width': 1280, 'height': 720,
@@ -137,20 +140,23 @@ simulation_app = SimulationApp({
 
 
 def enable_livestream(app, address):
-    """WebRTC livestream of the viewport. Isaac Sim 5.1 specifics, kept here:
-    the extension is omni.services.livestream.nvcf (version specific: a new
-    version's standalone_examples/api/isaacsim.simulation_app/livestream.py
-    names its own). The client connects to
-    /app/livestream/publicEndpointAddress on TCP 49100 (signalling), video
-    on UDP 47998. No authentication: keep it on a private network or a VPN."""
+    """WebRTC livestream of the viewport. Isaac Sim 6.3 specifics, kept here:
+    the extension is omni.kit.livestream.app, configured as in NVIDIA's
+    apps/isaacsim.exp.full.streaming.kit (version specific: 5.1 used
+    omni.services.livestream.nvcf). The client connects to publicIp on TCP
+    49100 (signalling), video on UDP 47998. No authentication: keep it on a
+    private network or a VPN."""
     import carb.settings
     from isaacsim.core.utils.extensions import enable_extension
     st = carb.settings.get_settings()
+    root = '/exts/omni.kit.livestream.app/primaryStream'
     if address:
-        st.set('/app/livestream/publicEndpointAddress', address)
-    st.set('/app/livestream/port', 49100)
+        st.set(f'{root}/publicIp', address)
+    st.set(f'{root}/signalPort', 49100)
+    st.set(f'{root}/streamPort', 47998)
+    st.set(f'{root}/streamType', 'webrtc')
     st.set('/app/window/drawMouse', True)
-    enable_extension('omni.services.livestream.nvcf')
+    enable_extension('omni.kit.livestream.app')
     app.update()
     print(f'[ranger_xarm_isaac] livestream on {address or "this machine"}: TCP 49100, UDP 47998', flush=True)
 
@@ -333,7 +339,7 @@ if not args.no_sensors:
     # put the scan origin 72 mm above os_sensor instead of 36 mm.
     ouster = sensors.add_rtx_lidar(
         current_stage, 'os_sensor', 'os_lidar', sensors.OUSTER_CONFIG,
-        yaw_deg=180.0)
+        yaw_deg=180.0, variant=sensors.OUSTER_VARIANT)
     ouster_imu = sensors.add_imu(current_stage, 'os_sensor', 'os_imu')
     rplidar = sensors.add_rtx_lidar(
         current_stage, 'laser_frame', 'rplidar', sensors.RPLIDAR_BASE_CONFIG,

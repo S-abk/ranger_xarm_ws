@@ -5,7 +5,7 @@ the gz simulation use, converted to USD, with the arm, the gripper, the 4WIS
 base and the sensors bridged to ROS 2 the way the real drivers expose them.
 Nothing in this package is needed to run the physical robot.
 
-Verified against Isaac Sim 5.1.0. `$ISAACSIM_PYTHON_EXE` below is Isaac Sim's own
+Verified against Isaac Sim 6.3.0 (this branch does not run on 5.1). `$ISAACSIM_PYTHON_EXE` below is Isaac Sim's own
 interpreter: `python.sh` in a standalone install, the venv's `python` for a pip
 install (see the top-level README).
 
@@ -50,9 +50,9 @@ $ISAACSIM_PYTHON_EXE $P/lib/ranger_xarm_isaac/isaac_bringup.py --stream   # plus
 ```
 
 `--stream` runs Isaac headless with its UI kept and the viewport served over
-WebRTC (`omni.services.livestream.nvcf` in Isaac Sim 5.1; the extension name
+WebRTC (`omni.kit.livestream.app` in Isaac Sim 6.3; the extension name
 is version specific). Connect with NVIDIA's *Isaac Sim WebRTC Streaming
-Client* (the 1.1.x AppImage for 5.1) to `ISAACSIM_STREAM_ADDRESS`. It needs
+Client* (the release that matches 6.3) to `ISAACSIM_STREAM_ADDRESS`. It needs
 TCP 49100 (signalling) and UDP 47998 (video) to reach the remote machine.
 There is no authentication, so keep it on the VPN.
 
@@ -62,9 +62,18 @@ come to roughly 95 MB/s, far more than a VPN carries well. RViz is better
 run on the remote machine too, behind a remote desktop, than fed over the
 tunnel.
 
+## One GPU
+
+Both Isaac scripts run on a single GPU, `$ISAACSIM_GPU` (default 0), and hide
+the others: left alone Isaac renders on every GPU in the machine and reserves
+memory on all of them. Pick a free one with `nvidia-smi`, then e.g.
+`export ISAACSIM_GPU=2`.
+
 ## Two traps that cost real time
 
-**Isaac's Python is not your Python.** Isaac 5.1 ships CPython 3.11 and
+**Isaac's Python is not your Python.** (Seen on 5.1. Isaac 6.3 is on 3.12, the
+same as Jazzy, but the stripping described here is still in place.) Isaac 5.1
+ships CPython 3.11 and
 `python.sh` exports `PYTHONHOME`/`PYTHONPATH` pointing into it. Anything the
 script shells out to, `xacro` included, has a system shebang, so it starts
 3.12 and then loads Isaac's 3.11 standard library:
@@ -453,6 +462,8 @@ blocks part of its rear view; returns at ~0.4 m behind it are the robot.
 
 ### Known simplifications
 
+- On Isaac Sim 6.3 `/scan` arrives at 4 Hz of simulated time, not the 6 Hz
+  the lidar is set to: every third scan is missing. Cause unknown.
 - One render product feeds both colour and depth, so they are
   pixel-identical and share the colour FOV (69 deg, verified 69.0 x 42.5
   against the D435 spec). On hardware depth is wider at 87 deg and sits
