@@ -104,6 +104,35 @@ _PROFILE_ATTRS = {
 }
 
 
+def _single_emitter(prim, profile):
+    """Make a rotary OmniLidar one emitter in a plane, at the profile's rates.
+
+    What Isaac Sim 6.3 needs beyond _PROFILE_ATTRS, all measured on /scan:
+    - Beams per scan are patternFiringRateHz / scanRateBaseHz. It defaults to
+      36000 whatever reportRateBaseHz says: 6000 beams instead of 1333.
+      Rounded down to whole samples per scan (7998 at 6 Hz). Up to 1 % of
+      the beams still come back empty in a closed room.
+    - tickRate 0 lets the lidar trigger itself. The asset's 10 Hz gave 2 Hz,
+      and even a matching 6 Hz tick lost every third scan.
+    - Example_Rotary_2D fires 128 emitters at once, spread over +-3 degrees.
+    """
+    core = 'omni:sensor:Core:'
+    scan = prim.GetAttribute(core + 'scanRateBaseHz').Get()
+    rate = int(profile['reportRateBaseHz'] // scan * scan)
+    for name, value in ((core + 'patternFiringRateHz', rate),
+                        (core + 'reportRateBaseHz', rate),
+                        (core + 'numberOfEmitters', 1),
+                        (core + 'numberOfChannels', 1),
+                        ('omni:sensor:tickRate', 0.0)):
+        prim.GetAttribute(name).Set(value)
+    for attr in prim.GetAttributes():
+        name = attr.GetName()
+        if name.startswith(core + 'emitterState:s001:') and attr.HasAuthoredValue():
+            # One entry each: channel 1, no angle, offset or delay.
+            attr.Set([1] if name.endswith(':channelId') else [0])
+    return [f'one emitter at {rate} samples/s, {rate // scan} per scan']
+
+
 def _apply_profile(prim, profile):
     """Write a JSON lidar profile onto an OmniLidar prim.
 
@@ -140,13 +169,7 @@ def _apply_profile(prim, profile):
             value = float(value)
         attr.Set(value)
         applied.append(f'{key}={value}')
-        # 6.x renders each sensor on its own tick. It has to match the scan
-        # rate: left at the asset's 10 Hz, a 6 Hz scan came out at 2 Hz.
-        # Matched, it is 4: every third scan is still missing, cause unknown.
-        if key == 'scanRateBaseHz':
-            tick = prim.GetAttribute('omni:sensor:tickRate')
-            if tick:
-                tick.Set(float(value))
+    applied += _single_emitter(prim, profile)
     if missing:
         print(f'[sensors]   no such attribute: {missing}', flush=True)
     print(f'[sensors]   profile: {", ".join(applied)}', flush=True)

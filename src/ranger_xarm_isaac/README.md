@@ -461,6 +461,12 @@ There is no A1M8 in that table, and the SLAMTEC entry is an **S2E** --
 prim, so the 5.5 Hz default becomes 6 Hz; the A1M8 is adjustable 2-10 Hz
 so that is a setting it genuinely has, just not its default one.
 
+That gives 1333 beams at 6 Hz of simulated time. Isaac 6.3 needs more than the
+profile's own keys to get there (`_single_emitter` in `isaac_sensors.py`): the
+beam count follows `patternFiringRateHz`, not `reportRateBaseHz`; the base
+asset fires 128 emitters at once; and a sensor `tickRate` of 6 Hz loses every
+third scan, so it is 0, which lets the lidar trigger itself.
+
 **No-return is -1, not inf.** Below `range_min`, so consumers following
 the LaserScan contract discard it correctly, but anything testing
 `isinf()` will read it as a real measurement a metre behind the sensor.
@@ -470,10 +476,6 @@ blocks part of its rear view; returns at ~0.4 m behind it are the robot.
 
 ### Known simplifications
 
-- On Isaac Sim 6.3 the RPLIDAR does not run at its profile's rates. `/scan`
-  has 6000 beams instead of about 1333 (the base asset's 36000 samples/s, not
-  the profile's 8000, though the attribute reads back as 8000), and arrives at
-  4 Hz of simulated time instead of 6, with every third scan missing.
 - One render product feeds both colour and depth, so they are
   pixel-identical and share the colour FOV (69 deg, verified 69.0 x 42.5
   against the D435 spec). On hardware depth is wider at 87 deg and sits
