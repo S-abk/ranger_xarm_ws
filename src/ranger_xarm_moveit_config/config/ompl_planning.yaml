@@ -28,4 +28,7 @@ xarm6:
     - RRTstarkConfigDefault
     - PRMkConfigDefault
   projection_evaluator: joints(xarm_joint1,xarm_joint2)
-  longest_valid_segment_fraction: 0.005
+  # How finely a path is checked for collisions while planning. At 0.005 about
+  # one plan in five around an obstacle came out clipping it and was rejected
+  # by ValidateSolution; at 0.001 about one in thirty, for ~0.13 s more planning.
+  longest_valid_segment_fraction: 0.001

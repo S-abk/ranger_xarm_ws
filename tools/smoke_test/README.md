@@ -37,11 +37,9 @@ it that has to be refused. The arm is judged by Isaac's own joint states.
 the arm's work leaves the base where it was. The box is in MoveIt's planning
 scene only, so no contact is tested.
 
-`around the box to A` can fail with code -2 although nothing broke: about one
-plan in five there comes out clipping the box, and MoveIt refuses to execute
-it (161-165 of 200 accepted, with or without wheels). The planner checks for
-collisions only every `longest_valid_segment_fraction` (0.005) along a path;
-at 0.001, 194 of 200 were accepted. Run it again before looking further.
+`around the box to A` can still fail with code -2 although nothing broke:
+about one plan in thirty there comes out clipping the box, and MoveIt refuses
+to execute it. Run it again before looking further.
 
 Exit status 0 means every check passed, 1 means a check failed, and 2 means
 the simulation never came up. One line per check is printed, and the launch
