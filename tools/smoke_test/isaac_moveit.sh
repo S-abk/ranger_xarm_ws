@@ -9,8 +9,7 @@
 # starting point first. grasp: as arm, but picks a block off a table
 # (grasp_scene.usda), judged by the contact reports.
 #
-# ISAAC_ARGS as for isaac.sh, e.g. ISAAC_ARGS="--gpu 1 --restrict-cuda". The
-# contacts port always follows the ROS domain here.
+# ISAAC_ARGS as for isaac.sh, e.g. ISAAC_ARGS="--gpu 1 --restrict-cuda".
 #
 # Needs what isaac.sh needs. Isolation, logs and exit status are the same.
 
@@ -67,7 +66,7 @@ run_scenario() {
 
   echo "=== $name: isaac_bringup.py --headless --no-sensors"
   start "$log/isaac.log" "$ISAACSIM_PYTHON_EXE" "$P/lib/ranger_xarm_isaac/isaac_bringup.py" \
-      --headless --no-sensors --usd "$log/usd/ranger_xarm.usd" "${scene[@]}" --contacts-port domain "${ISAAC_ARGV[@]}"
+      --headless --no-sensors --usd "$log/usd/ranger_xarm.usd" "${scene[@]}" "${ISAAC_ARGV[@]}"
   up=
   for _ in $(seq 1 150); do
     timeout 5 ros2 topic echo --once /clock > /dev/null 2>&1 && { up=1; break; }
@@ -77,7 +76,7 @@ run_scenario() {
   [ -n "$up" ] || fail_setup "Isaac never published /clock" "$log/isaac.log"
 
   echo "=== $name: control.launch.py and moveit.launch.py drive_base:=$drive"
-  start "$log/control.log" ros2 launch ranger_xarm_isaac control.launch.py drive_base:=$drive contacts_port:=domain
+  start "$log/control.log" ros2 launch ranger_xarm_isaac control.launch.py drive_base:=$drive
   # Controllers spawn one after another; wait for the last.
   local last=xarm_xarm_gripper_traj_controller
   [ $drive = true ] && last=ranger_wheel_controller

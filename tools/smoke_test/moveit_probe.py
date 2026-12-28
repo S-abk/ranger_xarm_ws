@@ -312,12 +312,21 @@ if args.base:
         cmd.publish(twist)
         spin(0.05)
     cmd.publish(Twist())
-    spin(2.0)
+    # After an arc the base creeps on for about 2.5 s while the wheels straighten
+    # and the parking brake settles. Wait that out, or it counts against the arm.
+    stopped = time.time()
+    spin(1.0)
+    while time.time() - stopped < 10:
+        here = base[-1] if base else None
+        spin(0.5)
+        if here and math.dist(here[:2], base[-1][:2]) < 1e-4:
+            break
+    settled = time.time() - stopped
     if not base:
         sys.exit('FAIL  nothing on /ground_truth/odom')
     travel, turned = math.dist(base[-1][:2], base[0][:2]), base[-1][4] - base[0][4]
     check('base drives off its start', travel > 0.4 and turned > 0.3,
-          f'{travel:.2f} m, turned {math.degrees(turned):.0f} deg')
+          f'{travel:.2f} m, turned {math.degrees(turned):.0f} deg, at rest {settled:.1f} s after')
     del base[:-1]  # from here on it should stay where it is
 
 move_arm('joint goal A', POSE_A)

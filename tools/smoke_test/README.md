@@ -47,8 +47,7 @@ taken from the domain (see "On a machine shared with other people" in
 
 ```bash
 SMOKE_DOMAIN_ID=<your domain> \
-ISAAC_ARGS="--gpu <N> --restrict-cuda --contacts-port domain" \
-CONTROL_ARGS="contacts_port:=domain" tools/smoke_test/isaac.sh
+ISAAC_ARGS="--gpu <N> --restrict-cuda" tools/smoke_test/isaac.sh
 ```
 
 At the end the script stops the ROS daemon only if none was running on its
