@@ -29,10 +29,19 @@ This generates the wheeled USD into the log directory, so the one in
 `control.launch.py drive_base:=true`, and runs the `base` checks. Expect
 75-92 % here at a real-time factor of about 0.6.
 
-`tools/smoke_test/isaac_moveit.sh`, same setup, tests MoveIt on the welded
-arm: joint and tool-pose goals, the gripper, a path around a box and a goal
-inside it that has to be refused. The arm is judged by Isaac's own joint
-states. The box is in MoveIt's planning scene only, so no contact is tested.
+`tools/smoke_test/isaac_moveit.sh [arm|base]`, same setup, tests MoveIt on
+the welded arm and on the wheeled robot (both by default, a few minutes):
+joint and tool-pose goals, the gripper, a path around a box and a goal inside
+it that has to be refused. The arm is judged by Isaac's own joint states.
+`base` first drives the robot off its starting point, then also checks that
+the arm's work leaves the base where it was. The box is in MoveIt's planning
+scene only, so no contact is tested.
+
+`around the box to A` can fail with code -2 although nothing broke: about one
+plan in five there comes out clipping the box, and MoveIt refuses to execute
+it (161-165 of 200 accepted, with or without wheels). The planner checks for
+collisions only every `longest_valid_segment_fraction` (0.005) along a path;
+at 0.001, 194 of 200 were accepted. Run it again before looking further.
 
 Exit status 0 means every check passed, 1 means a check failed, and 2 means
 the simulation never came up. One line per check is printed, and the launch

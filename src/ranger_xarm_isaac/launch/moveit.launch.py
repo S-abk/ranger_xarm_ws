@@ -7,6 +7,8 @@ Start the three in order:
     ros2 launch ranger_xarm_isaac control.launch.py
     ros2 launch ranger_xarm_isaac moveit.launch.py
 
+For the wheeled robot give drive_base:=true to both launches.
+
 This starts move_group ONLY. robot_state_publisher and the controllers
 already exist, put there by control.launch.py, and starting second copies
 would give two publishers on /robot_description and two controller
@@ -45,6 +47,8 @@ def _load_yaml(path):
 
 def launch_setup(context, *args, **kwargs):
     add_gripper = LaunchConfiguration('add_gripper').perform(context)
+    use_suspension = LaunchConfiguration('use_suspension').perform(context)
+    drive_base = LaunchConfiguration('drive_base').perform(context).lower() in ('true', '1', 'yes')
 
     moveit_pkg = Path(get_package_share_directory('ranger_xarm_moveit_config'))
     isaac_pkg = Path(get_package_share_directory('ranger_xarm_isaac'))
@@ -56,17 +60,33 @@ def launch_setup(context, *args, **kwargs):
     # Must match control.launch.py exactly. move_group builds its
     # collision model from this, so a description that differs from the
     # one the controllers are using plans against a robot that is not
-    # the one moving.
+    # the one moving. That includes drive_base: the wheeled robot has no
+    # `world` frame, and a move_group expecting one aborts on the first
+    # request that needs a transform.
     robot_description = {
         'robot_description': ParameterValue(Command([
             'xacro ', xacro_file,
             ' xarm_ros2_control_plugin:=', PLUGIN,
             ' add_gripper:=', add_gripper,
             ' xarm_load_gazebo_plugin:=false',
+            ' use_wheels:=', 'true' if drive_base else 'false',
+            ' use_suspension:=', use_suspension,
+            ' fix_base_to_world:=', 'false' if drive_base else 'true',
+            ' wheels_ros2_control_plugin:=', PLUGIN,
+            ' wheels_command_interface:=velocity',
         ]), value_type=str)
     }
 
     srdf = (moveit_pkg / 'config' / 'ranger_xarm.srdf').read_text(encoding='utf-8')
+    if drive_base:
+        # A tyre's collision shape is a sphere, which reaches into the chassis
+        # at every pose. Added here because the shared SRDF also serves the
+        # model without wheels, which has no such links.
+        pairs = ''.join(
+            f'  <disable_collisions link1="{corner}_wheel_link" '
+            'link2="ranger_cad_link" reason="Always"/>\n'
+            for corner in ('front_left', 'front_right', 'rear_left', 'rear_right'))
+        srdf = srdf.replace('</robot>', pairs + '</robot>')
     joint_limits = _load_yaml(moveit_pkg / 'config' / 'joint_limits.yaml')
 
     move_group = Node(
@@ -116,6 +136,11 @@ def launch_setup(context, *args, **kwargs):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('add_gripper', default_value='true'),
+        DeclareLaunchArgument('drive_base', default_value='false',
+                              description='The wheeled robot. Same value as '
+                                          'control.launch.py.'),
+        DeclareLaunchArgument('use_suspension', default_value='true',
+                              description='Same value as control.launch.py.'),
         DeclareLaunchArgument('start_rviz', default_value='false'),
         OpaqueFunction(function=launch_setup),
     ])

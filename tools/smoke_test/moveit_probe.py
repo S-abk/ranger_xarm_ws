@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Check MoveIt against a running simulation of the arm.
 
-    moveit_probe.py [--joint-states /isaac_joint_states]
+    moveit_probe.py [--joint-states /isaac_joint_states] [--base]
 
 Plans and executes through move_group's own action, as RViz does: joint
 goals, a tool pose, the gripper, a goal on the far side of a box, and a goal
 inside it, which has to be refused. The arm is judged by --joint-states,
 which defaults to what Isaac publishes itself, not by MoveIt's result alone.
+
+--base, for the wheeled robot, first drives it off its starting point, then
+watches /ground_truth/odom for how far the arm's work pushes and tilts it. Tool goals are relative to the
+base, so whatever it moves is a tool error in the world on top of the arm's.
 
 The box exists only in MoveIt's planning scene. It is placed on the direct
 path between the two arm poses and removed at the end.
@@ -22,12 +26,13 @@ import rclpy
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.parameter import Parameter
-from geometry_msgs.msg import Pose
+from geometry_msgs.msg import Pose, Twist
 from moveit_msgs.action import MoveGroup
 from moveit_msgs.msg import (BoundingVolume, CollisionObject, Constraints, JointConstraint,
                              MoveItErrorCodes, OrientationConstraint, PlanningScene,
                              PositionConstraint)
 from moveit_msgs.srv import ApplyPlanningScene, GetPositionFK, GetStateValidity
+from nav_msgs.msg import Odometry
 from sensor_msgs.msg import JointState
 from shape_msgs.msg import SolidPrimitive
 
@@ -44,14 +49,27 @@ OK = MoveItErrorCodes.SUCCESS
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--joint-states', default='/isaac_joint_states')
+ap.add_argument('--base', action='store_true')
 args = ap.parse_args()
 
 rclpy.init()
 node = Node('smoke_test_moveit_probe',
             parameter_overrides=[Parameter('use_sim_time', value=True)])
-results, joints = [], {}
+results, joints, base = [], {}, []
 node.create_subscription(JointState, args.joint_states,
                          lambda m: joints.update(zip(m.name, m.position)), 10)
+
+
+def on_base(msg):
+    p, q = msg.pose.pose.position, msg.pose.pose.orientation
+    # tilt: angle between the base's z axis and the vertical
+    tilt = math.acos(max(-1.0, min(1.0, 1 - 2 * (q.x * q.x + q.y * q.y))))
+    yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+    base.append((p.x, p.y, p.z, tilt, yaw))
+
+
+if args.base:
+    node.create_subscription(Odometry, '/ground_truth/odom', on_base, 10)
 
 
 def check(name, ok, detail=''):
@@ -164,12 +182,38 @@ def move_arm(name, target):
 
 move_group = ActionClient(node, MoveGroup, '/move_action')
 up = move_group.wait_for_server(timeout_sec=60)
+# DDS discovery can take a few seconds more than move_group's action does.
+deadline = time.time() + 20
+while (missing := [n for n in ARM + GRIPPER if n not in joints]) and time.time() < deadline:
+    spin(0.5)
 spin(2)
-missing = [name for name in ARM + GRIPPER if name not in joints]
 check('move_group up, arm and gripper reporting', up and not missing,
       f'missing on {args.joint_states}: {missing}' if missing else '')
 if not up or missing:
     sys.exit(1)
+
+# Every link, not only the planning groups: catches a model that overlaps itself.
+rest = call(GetStateValidity, '/check_state_validity', robot_state(GetStateValidity.Request(), arm_now()))
+check('robot at rest is collision-free', rest.valid,
+      ', '.join(sorted({f'{c.contact_body_1}/{c.contact_body_2}' for c in rest.contacts})))
+
+if args.base:
+    cmd = node.create_publisher(Twist, '/cmd_vel', 10)
+    spin(1.0)
+    twist = Twist()
+    twist.linear.x, twist.angular.z = 0.3, 0.3
+    end = time.time() + 5
+    while time.time() < end:
+        cmd.publish(twist)
+        spin(0.05)
+    cmd.publish(Twist())
+    spin(2.0)
+    if not base:
+        sys.exit('FAIL  nothing on /ground_truth/odom')
+    travel, turned = math.dist(base[-1][:2], base[0][:2]), base[-1][4] - base[0][4]
+    check('base drives off its start', travel > 0.4 and turned > 0.3,
+          f'{travel:.2f} m, turned {math.degrees(turned):.0f} deg')
+    del base[:-1]  # from here on it should stay where it is
 
 move_arm('joint goal A', POSE_A)
 move_arm('joint goal B', POSE_B)
@@ -214,6 +258,16 @@ check('goal inside the box refused', isinstance(code, int) and code != OK and mo
 
 set_box(box_at, CollisionObject.REMOVE)
 move_arm('home', [0.0] * 6)
+
+if args.base:
+    shift = [math.dist(b[:2], base[0][:2]) for b in base]
+    heave = max(abs(b[2] - base[0][2]) for b in base)
+    turn = max(abs(math.remainder(b[4] - base[0][4], math.tau)) for b in base)
+    tilts = [math.degrees(b[3]) for b in base]
+    check('base stays put', len(base) > 100 and max(shift) < 0.02 and max(tilts) < 2,
+          f'{len(base)} samples: shift up to {1000 * max(shift):.2f} mm, '
+          f'height {1000 * heave:.2f} mm, turn {math.degrees(turn):.2f} deg, '
+          f'tilt {min(tilts):.2f} to {max(tilts):.2f} deg')
 
 node.destroy_node()
 rclpy.shutdown()

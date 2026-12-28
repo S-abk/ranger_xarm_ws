@@ -266,7 +266,14 @@ proxy forwarding to UFACTORY's native server. Neither exists here:
 applies the `xarm_` prefix, and the gripper is a plain trajectory
 controller because there is no UFACTORY driver to proxy to.
 
-`tools/smoke_test/isaac_moveit.sh` checks all of this on the welded arm.
+`tools/smoke_test/isaac_moveit.sh` checks all of this on the welded arm and
+on the wheeled robot.
+
+For the wheeled robot pass `drive_base:=true` here too, as to
+`control.launch.py`. Without it move_group expects a base welded to `world`,
+a frame the wheeled robot does not have, and aborts on the first request that
+needs a transform. The planning frame is then `base_footprint`: goals and
+obstacles are relative to the robot and do not stay put when it drives.
 
 Plan and execute to a joint goal, read back from Isaac's articulation:
 

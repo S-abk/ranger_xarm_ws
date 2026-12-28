@@ -149,7 +149,7 @@ ros2 launch ranger_xarm_isaac control.launch.py drive_base:=true
 ros2 run teleop_twist_keyboard teleop_twist_keyboard
 
 # 5. MoveIt for the arm (optional)
-ros2 launch ranger_xarm_isaac moveit.launch.py start_rviz:=true
+ros2 launch ranger_xarm_isaac moveit.launch.py drive_base:=true start_rviz:=true
 ```
 
 `/cmd_vel` is executed the way the real Ranger's AgileX driver executes it:
