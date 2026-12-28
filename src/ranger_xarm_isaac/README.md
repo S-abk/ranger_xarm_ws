@@ -181,8 +181,9 @@ signalling, default 49100) and `--livestream-media-port` (UDP, video, default
 47998). Two people streaming at once need different ports. Both are tried
 before the simulator starts, and one that is taken ends the bring-up with a
 message naming it: left alone, the stream extension would move to the next
-free port without saying so. Checked on 6.3.0 without a client: only that the
-signalling port listens. (The HTTP service of 5.1's stream extension is gone,
+free port without saying so. Checked on 6.3.0 with the default ports: the
+viewport shows in NVIDIA's client on another computer. Other ports were only
+checked to listen. (The HTTP service of 5.1's stream extension is gone,
 and `--livestream-http-port` with it.)
 
 **Other ports.** Seen on one machine, with and without these settings:
