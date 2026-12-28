@@ -110,6 +110,12 @@ def launch_setup(context, *args, **kwargs):
             }},
             _load_yaml(isaac_pkg / 'config' / 'moveit_controllers_isaac.yaml'),
             {'trajectory_execution': {
+                # MoveIt's own time limit misfires on simulated time: the
+                # first motion after startup was once cancelled as overdue
+                # 0.1 s into 2.9 s, consistent with the timing node reading 0
+                # until its first /clock message. The trajectory controller
+                # still enforces its goal_time.
+                'execution_duration_monitoring': False,
                 'allowed_execution_duration_scaling': 1.2,
                 'allowed_goal_duration_margin': 0.5,
                 'allowed_start_tolerance': 0.01,

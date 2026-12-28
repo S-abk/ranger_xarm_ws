@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check MoveIt against a running simulation of the arm.
 
-    moveit_probe.py [--joint-states /isaac_joint_states] [--base]
+    moveit_probe.py [--joint-states /isaac_joint_states] [--base | --grasp]
 
 Plans and executes through move_group's own action, as RViz does: joint
 goals, a tool pose, the gripper, a goal on the far side of a box, and a goal
@@ -15,9 +15,14 @@ base, so whatever it moves is a tool error in the world on top of the arm's.
 The box exists only in MoveIt's planning scene. It is placed on the direct
 path between the two arm poses and removed at the end.
 
+--grasp instead picks the block in grasp_scene.usda off its table, holds it
+and puts it back. Judged by /ground_truth/contacts: which links touch the
+block, and how high the points of contact are.
+
 Prints one PASS/FAIL line per check; exits 0 only if every check passed.
 """
 import argparse
+import json
 import math
 import sys
 import time
@@ -27,14 +32,16 @@ from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from geometry_msgs.msg import Pose, Twist
-from moveit_msgs.action import MoveGroup
+from moveit_msgs.action import ExecuteTrajectory, MoveGroup
 from moveit_msgs.msg import (BoundingVolume, CollisionObject, Constraints, JointConstraint,
                              MoveItErrorCodes, OrientationConstraint, PlanningScene,
                              PositionConstraint)
-from moveit_msgs.srv import ApplyPlanningScene, GetPositionFK, GetStateValidity
+from moveit_msgs.srv import (ApplyPlanningScene, GetCartesianPath, GetPositionFK,
+                             GetStateValidity)
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import JointState
 from shape_msgs.msg import SolidPrimitive
+from std_msgs.msg import String
 
 ARM = [f'xarm_joint{i}' for i in range(1, 7)]
 GRIPPER = ['xarm_drive_joint', 'xarm_left_finger_joint', 'xarm_left_inner_knuckle_joint',
@@ -49,7 +56,9 @@ OK = MoveItErrorCodes.SUCCESS
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--joint-states', default='/isaac_joint_states')
-ap.add_argument('--base', action='store_true')
+mode = ap.add_mutually_exclusive_group()
+mode.add_argument('--base', action='store_true')
+mode.add_argument('--grasp', action='store_true')
 args = ap.parse_args()
 
 rclpy.init()
@@ -156,10 +165,10 @@ def collides(positions):
     return not call(GetStateValidity, '/check_state_validity', request).valid
 
 
-def set_box(pose, operation):
+def set_box(pose, operation, size=(0.12, 0.12, 0.25)):
     box = CollisionObject(id='smoke_test_box', operation=operation)
     box.header.frame_id = BASE
-    box.primitives = [SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[0.12, 0.12, 0.25])]
+    box.primitives = [SolidPrimitive(type=SolidPrimitive.BOX, dimensions=list(size))]
     box.primitive_poses = [Pose(position=pose.position)]
     scene = PlanningScene(is_diff=True)
     scene.robot_state.is_diff = True
@@ -180,6 +189,91 @@ def move_arm(name, target):
     return result
 
 
+def finish():
+    node.destroy_node()
+    rclpy.shutdown()
+    print(f'{sum(results)}/{len(results)} passed', flush=True)
+    sys.exit(0 if all(results) else 1)
+
+
+def grasp():
+    block = (0.5, 0.0, 0.425)       # grasp_scene.usda, in base_footprint
+    lift = 0.12
+    touching, touched = {}, set()   # now: other prim -> {link: contact}; ever: other prims
+
+    def on_contacts(msg):
+        touching.clear()
+        for c in json.loads(msg.data)['contacts']:
+            name = c['other'].split('/')[2]     # /Environment/<name>/...
+            touching.setdefault(name, {})[c['link']] = c
+            touched.add(name)
+
+    node.create_subscription(String, '/ground_truth/contacts', on_contacts, 200)
+    execute = ActionClient(node, ExecuteTrajectory, '/execute_trajectory')
+    if not execute.wait_for_server(timeout_sec=20):
+        sys.exit('FAIL  no /execute_trajectory')
+
+    def above_block(height):
+        pose = Pose()
+        pose.position.x, pose.position.y, pose.position.z = block[0], block[1], block[2] + height
+        pose.orientation.x, pose.orientation.w = 1.0, 0.0       # tool pointing down
+        return pose
+
+    def straight_to(height):
+        request = GetCartesianPath.Request(
+            group_name='xarm6', link_name=TOOL, waypoints=[above_block(height)], max_step=0.005,
+            avoid_collisions=True, max_velocity_scaling_factor=0.2,
+            max_acceleration_scaling_factor=0.2)
+        request.header.frame_id = BASE
+        request.start_state.is_diff = True
+        path = call(GetCartesianPath, '/compute_cartesian_path', request)
+        if path.fraction < 0.999:
+            return f'only {100 * path.fraction:.0f} % of the way is free'
+        handle = wait(execute.send_goal_async(ExecuteTrajectory.Goal(trajectory=path.solution)), 10)
+        reply = wait(handle.get_result_async(), 60) if handle and handle.accepted else None
+        spin(0.5)
+        return reply.result.error_code.val if reply else 'no result'
+
+    def held():
+        """(both fingers on the block, mean height of their contact points)"""
+        points = [touching.get('block', {}).get(f'xarm_{side}_finger', {}).get('p')
+                  for side in ('left', 'right')]
+        return all(points), sum(p[2] for p in points if p) / max(1, len([p for p in points if p]))
+
+    table = Pose()
+    table.position.x, table.position.z = 0.57, 0.2
+    set_box(table, CollisionObject.ADD, [0.3, 0.5, 0.4])
+    _, code = plan_and_execute('xarm6', pose_goal(above_block(lift)))
+    down = straight_to(0.0)
+    check('gripper lowered around the block', code == OK and down == OK and not touched,
+          f'codes {code}, {down}; touched {sorted(touched) or "nothing"}')
+
+    _, code = plan_and_execute('xarm_gripper', joint_goal({'xarm_drive_joint': 0.6}))
+    spin(1.0)
+    ok, low = held()
+    forces = [round(c['force']) for link, c in touching.get('block', {}).items() if link.endswith('_finger')]
+    check('both fingers grip it', ok, f'code {code}, drive joint {joints["xarm_drive_joint"]:.3f}, forces {forces} N')
+
+    code = straight_to(lift)
+    ok, high = held()
+    check('block comes up with the gripper', code == OK and ok and abs(high - low - lift) < 0.01,
+          f'code {code}, contact points up {1000 * (high - low):.0f} of {1000 * lift:.0f} mm')
+    spin(5.0)
+    ok, later = held()
+    check('still held 5 s later', ok and abs(later - high) < 0.003, f'slipped {1000 * abs(later - high):.1f} mm')
+
+    # Let go a little above the table: pressing the block into it holds the
+    # arm off its goal, and the controller rightly calls that a failure.
+    down = straight_to(0.008)
+    _, code = plan_and_execute('xarm_gripper', joint_goal({'xarm_drive_joint': 0.0}))
+    spin(1.0)
+    check('put back and let go', down == OK and code == OK and not touching,
+          f'codes {down}, {code}; touching {sorted(touching) or "nothing"}')
+    code = straight_to(lift)
+    check('only ever touched the block', code == OK and touched == {'block'}, f'code {code}, {sorted(touched)}')
+    set_box(table, CollisionObject.REMOVE, [0.3, 0.5, 0.4])
+
+
 move_group = ActionClient(node, MoveGroup, '/move_action')
 up = move_group.wait_for_server(timeout_sec=60)
 # DDS discovery can take a few seconds more than move_group's action does.
@@ -191,6 +285,12 @@ check('move_group up, arm and gripper reporting', up and not missing,
       f'missing on {args.joint_states}: {missing}' if missing else '')
 if not up or missing:
     sys.exit(1)
+
+if args.grasp:
+    # Its scene is laid out from the ground, not from the chassis.
+    BASE = 'base_footprint'
+    grasp()
+    finish()
 
 # Every link, not only the planning groups: catches a model that overlaps itself.
 rest = call(GetStateValidity, '/check_state_validity', robot_state(GetStateValidity.Request(), arm_now()))
@@ -269,7 +369,4 @@ if args.base:
           f'height {1000 * heave:.2f} mm, turn {math.degrees(turn):.2f} deg, '
           f'tilt {min(tilts):.2f} to {max(tilts):.2f} deg')
 
-node.destroy_node()
-rclpy.shutdown()
-print(f'{sum(results)}/{len(results)} passed', flush=True)
-sys.exit(0 if all(results) else 1)
+finish()

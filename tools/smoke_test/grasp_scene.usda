@@ -1,0 +1,46 @@
+#usda 1.0
+(
+    "A table in front of the arm with a 5 cm, 100 g block on it. For isaac_moveit.sh grasp."
+    defaultPrim = "GraspScene"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "GraspScene"
+{
+    def Cube "table" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1
+        double3 xformOp:translate = (0.57, 0, 0.2)
+        float3 xformOp:scale = (0.3, 0.5, 0.4)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Xform "block" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        float physics:mass = 0.1
+        double3 xformOp:translate = (0.5, 0, 0.426)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Cube "shape" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            double size = 0.05
+            rel material:binding:physics = </GraspScene/rubber>
+        }
+    }
+
+    def Material "rubber" (
+        prepend apiSchemas = ["PhysicsMaterialAPI"]
+    )
+    {
+        float physics:dynamicFriction = 0.8
+        float physics:staticFriction = 0.9
+        float physics:restitution = 0
+    }
+}

@@ -3,10 +3,11 @@
 # without sensors, control.launch.py and moveit.launch.py, run
 # moveit_probe.py, shut it all down.
 #
-#   tools/smoke_test/isaac_moveit.sh [arm|base]    # default: both, in turn
+#   tools/smoke_test/isaac_moveit.sh [arm|base|grasp]    # default: all, in turn
 #
 # arm: base welded to the world. base: the wheeled robot, driven off its
-# starting point first.
+# starting point first. grasp: as arm, but picks a block off a table
+# (grasp_scene.usda), judged by the contact reports.
 #
 # Needs what isaac.sh needs. Isolation, logs and exit status are the same.
 
@@ -18,16 +19,18 @@ LOG_DIR=${LOG_DIR:-$(mktemp -d -t ranger_xarm_smoke.XXXX)}
 export ROS_DOMAIN_ID=${SMOKE_DOMAIN_ID:-42} ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 source "$WS/install/setup.bash" || { echo "build the workspace first: $WS/install"; exit 2; }
 P=$(ros2 pkg prefix ranger_xarm_isaac)
-case "${1:-both}" in
-  both) SCENARIOS="arm base";;
-  arm|base) SCENARIOS=$1;;
-  *) echo "usage: $0 [arm|base]"; exit 2;;
+case "${1:-all}" in
+  all) SCENARIOS="arm base grasp";;
+  arm|base|grasp) SCENARIOS=$1;;
+  *) echo "usage: $0 [arm|base|grasp]"; exit 2;;
 esac
 
 GROUPS_UP=()
 stop() {
   for g in "${GROUPS_UP[@]}"; do kill -INT -- -"$g" 2>/dev/null; done
-  for _ in $(seq 1 10); do
+  for i in $(seq 1 12); do
+    # Isaac ignores SIGINT when a script starts it in the background.
+    [ "$i" = 4 ] && for g in "${GROUPS_UP[@]}"; do kill -TERM -- -"$g" 2>/dev/null; done
     alive=; for g in "${GROUPS_UP[@]}"; do kill -0 -- -"$g" 2>/dev/null && alive=1; done
     [ -z "$alive" ] && break; sleep 1
   done
@@ -40,9 +43,10 @@ fail_setup() { echo "FAIL  $1; tail of $2:"; tail -20 "$2"; echo "isaac moveit s
 start() { local log=$1; shift; setsid "$@" > "$log" 2>&1 & GROUPS_UP+=($!); }
 
 run_scenario() {
-  local name=$1 log=$LOG_DIR/$1 drive=false xacro=() probe=() up
+  local name=$1 log=$LOG_DIR/$1 drive=false xacro=() probe=() scene=() up
   [ "$name" = base ] && { drive=true; probe=(--base)
     xacro=(use_wheels:=true fix_base_to_world:=false wheels_command_interface:=velocity); }
+  [ "$name" = grasp ] && { probe=(--grasp); scene=(--scene "$HERE/grasp_scene.usda"); }
   mkdir -p "$log"
 
   echo "=== $name: generating the USD"
@@ -52,7 +56,7 @@ run_scenario() {
 
   echo "=== $name: isaac_bringup.py --headless --no-sensors"
   start "$log/isaac.log" "$ISAACSIM_PYTHON_EXE" "$P/lib/ranger_xarm_isaac/isaac_bringup.py" \
-      --headless --no-sensors --usd "$log/usd/ranger_xarm.usd"
+      --headless --no-sensors --usd "$log/usd/ranger_xarm.usd" "${scene[@]}"
   up=
   for _ in $(seq 1 150); do
     timeout 5 ros2 topic echo --once /clock > /dev/null 2>&1 && { up=1; break; }

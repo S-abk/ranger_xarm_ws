@@ -29,13 +29,15 @@ This generates the wheeled USD into the log directory, so the one in
 `control.launch.py drive_base:=true`, and runs the `base` checks. Expect
 75-92 % here at a real-time factor of about 0.6.
 
-`tools/smoke_test/isaac_moveit.sh [arm|base]`, same setup, tests MoveIt on
-the welded arm and on the wheeled robot (both by default, a few minutes):
+`tools/smoke_test/isaac_moveit.sh [arm|base|grasp]`, same setup, tests MoveIt on
+the welded arm and on the wheeled robot (all by default, a few minutes):
 joint and tool-pose goals, the gripper, a path around a box and a goal inside
 it that has to be refused. The arm is judged by Isaac's own joint states.
 `base` first drives the robot off its starting point, then also checks that
-the arm's work leaves the base where it was. The box is in MoveIt's planning
-scene only, so no contact is tested.
+the arm's work leaves the base where it was. Their box is in MoveIt's
+planning scene only. `grasp` is the one with real contact: it picks a 5 cm,
+100 g block off a table (`grasp_scene.usda`), holds it and puts it back,
+judged by `/ground_truth/contacts`.
 
 `around the box to A` can still fail with code -2 although nothing broke:
 about one plan in thirty there comes out clipping the box, and MoveIt refuses
