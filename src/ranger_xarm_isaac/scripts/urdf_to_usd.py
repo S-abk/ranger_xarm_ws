@@ -144,6 +144,32 @@ def rooted_at_world(urdf_text):
             if link.get('name') not in children] == ['world']
 
 
+def _set_physx_joint_limits(stage, UsdPhysics):
+    """Repeat each joint's friction and speed limit in PhysX's own schema.
+
+    The 6.x importer writes them as newton:* attributes only; 5.1's wrote
+    these two, in the same units, and PhysX is the engine we run on.
+    """
+    from pxr import PhysxSchema
+    n = 0
+    for prim in stage.Traverse():
+        if not prim.IsA(UsdPhysics.Joint):
+            continue
+        friction = prim.GetAttribute('newton:friction').Get()
+        speed = prim.GetAttribute('newton:velocityLimit').Get()
+        if friction is None and speed is None:
+            continue
+        api = PhysxSchema.PhysxJointAPI.Apply(prim)
+        if friction is not None:
+            api.CreateJointFrictionAttr(friction)
+        if speed is not None:
+            api.CreateMaxJointVelocityAttr(speed)
+        n += 1
+    print(f'PhysX friction and speed limits on {n} joints')
+    if not n:
+        print('  WARNING: none found; joints run without them')
+
+
 def _set_joint_drives(stage, urdf_text, UsdPhysics):
     """Give every joint the position drive Isaac Sim 5.1's importer gave it.
 
@@ -465,6 +491,7 @@ def main():
     )).import_urdf()
 
     stage = Usd.Stage.Open(robot_usd)
+    _set_physx_joint_limits(stage, UsdPhysics)
     _set_joint_drives(stage, urdf_text, UsdPhysics)
     _add_mimic_drives(stage, urdf_text, UsdPhysics)
     _make_velocity_drives(stage, args.velocity_drive_joints, UsdPhysics)

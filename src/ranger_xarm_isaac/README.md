@@ -143,6 +143,14 @@ frames the rest of the stack addresses by name.
 What the converter adds on top of the importer, because the importer cannot
 read it from the URDF:
 
+- **A negligible mass on frame-only links** (`base_link`, `base_footprint`,
+  ...). Isaac 6.x makes no rigid body of a link without one, and the robot
+  then comes apart into eleven articulations.
+- **Position drives on every joint**, with the gains 5.1's importer used, and
+  the URDF's friction and speed limits in PhysX's own attributes. The 6.x
+  importer leaves the gains at zero and writes the limits for Newton only.
+- **The weld to the world**, only when the URDF is rooted at `world` or
+  `--fix-base` is given. Left to itself the 6.x importer welds every robot.
 - **Drives on the gripper's mimic joints.** The importer gives every joint a
   drive *except* those with a `<mimic>` tag, and USD has no mimic coupling,
   so the followers would hang wherever contact left them. Each gets a copy of
@@ -462,8 +470,10 @@ blocks part of its rear view; returns at ~0.4 m behind it are the robot.
 
 ### Known simplifications
 
-- On Isaac Sim 6.3 `/scan` arrives at 4 Hz of simulated time, not the 6 Hz
-  the lidar is set to: every third scan is missing. Cause unknown.
+- On Isaac Sim 6.3 the RPLIDAR does not run at its profile's rates. `/scan`
+  has 6000 beams instead of about 1333 (the base asset's 36000 samples/s, not
+  the profile's 8000, though the attribute reads back as 8000), and arrives at
+  4 Hz of simulated time instead of 6, with every third scan missing.
 - One render product feeds both colour and depth, so they are
   pixel-identical and share the colour FOV (69 deg, verified 69.0 x 42.5
   against the D435 spec). On hardware depth is wider at 87 deg and sits

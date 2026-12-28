@@ -228,6 +228,15 @@ if articulation_path is None:
     sys.exit(1)
 print(f'[ranger_xarm_isaac] articulation: {articulation_path}', flush=True)
 
+# On a welded base the 6.3 importer puts the articulation root on the joint to
+# the world, not on a link. The joint nodes want that path, but odometry and
+# the sensor TF need a link, or the frames hang off "root_joint".
+base_path = articulation_path
+_root = stage.get_current_stage().GetPrimAtPath(articulation_path)
+if _root.IsA(UsdPhysics.Joint):
+    base_path = str(UsdPhysics.Joint(_root).GetBody1Rel().GetTargets()[0])
+print(f'[ranger_xarm_isaac] base link: {base_path}', flush=True)
+
 # The converted USD carries the robot only. Ground and light belong to
 # the scene, the same split ranger_xarm_gazebo keeps between the model
 # and empty_ground.sdf.
@@ -308,7 +317,7 @@ og.Controller.edit(
             ('PublishJointState.inputs:topicName', args.states_topic),
             ('SubscribeJointState.inputs:topicName', args.commands_topic),
             ('PublishJointState.inputs:targetPrim', [usdrt.Sdf.Path(articulation_path)]),
-            ('ComputeOdometry.inputs:chassisPrim', [usdrt.Sdf.Path(articulation_path)]),
+            ('ComputeOdometry.inputs:chassisPrim', [usdrt.Sdf.Path(base_path)]),
             # GROUND TRUTH, and named as such. IsaacComputeOdometry reads
             # the chassis pose out of the physics engine, so it never
             # slips, never drifts and never accumulates heading error.
@@ -348,7 +357,7 @@ if not args.no_sensors:
     d435 = sensors.add_camera(current_stage, 'd435_link', 'd435_camera')
     simulation_app.update()
     sensors.build_sensor_graph(current_stage, ouster, ouster_imu, rplidar,
-                               d435, articulation_path)
+                               d435, base_path)
     simulation_app.update()
 
 # Drive damping (see --wheel-damping, --steer-damping). Before physics
