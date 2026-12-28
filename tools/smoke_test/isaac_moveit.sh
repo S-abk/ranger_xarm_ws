@@ -3,11 +3,12 @@
 # without sensors, control.launch.py and moveit.launch.py, run
 # moveit_probe.py, shut it all down.
 #
-#   tools/smoke_test/isaac_moveit.sh [arm|base|grasp]    # default: all, in turn
+#   tools/smoke_test/isaac_moveit.sh [arm|base|grasp|carry]    # default: all, in turn
 #
 # arm: base welded to the world. base: the wheeled robot, driven off its
 # starting point first. grasp: as arm, but picks a block off a table
-# (grasp_scene.usda), judged by the contact reports.
+# (grasp_scene.usda), judged by the contact reports. carry: the same with the
+# wheeled robot, which drives up to the table and off with the block.
 #
 # ISAAC_ARGS as for isaac.sh, e.g. ISAAC_ARGS="--gpu 1 --restrict-cuda".
 #
@@ -22,9 +23,9 @@ export ROS_DOMAIN_ID=${SMOKE_DOMAIN_ID:-42} ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALH
 source "$WS/install/setup.bash" || { echo "build the workspace first: $WS/install"; exit 2; }
 P=$(ros2 pkg prefix ranger_xarm_isaac)
 case "${1:-all}" in
-  all) SCENARIOS="arm base grasp";;
-  arm|base|grasp) SCENARIOS=$1;;
-  *) echo "usage: $0 [arm|base|grasp]"; exit 2;;
+  all) SCENARIOS="arm base grasp carry";;
+  arm|base|grasp|carry) SCENARIOS=$1;;
+  *) echo "usage: $0 [arm|base|grasp|carry]"; exit 2;;
 esac
 
 DAEMON_WAS_UP=
@@ -54,9 +55,9 @@ start() { local log=$1; shift; setsid "$@" > "$log" 2>&1 & GROUPS_UP+=($!); }
 
 run_scenario() {
   local name=$1 log=$LOG_DIR/$1 drive=false xacro=() probe=() scene=() up
-  [ "$name" = base ] && { drive=true; probe=(--base)
+  [[ $name = base || $name = carry ]] && { drive=true; probe=(--base)
     xacro=(use_wheels:=true fix_base_to_world:=false wheels_command_interface:=velocity); }
-  [ "$name" = grasp ] && { probe=(--grasp); scene=(--scene "$HERE/grasp_scene.usda"); }
+  [[ $name = grasp || $name = carry ]] && { probe+=(--grasp); scene=(--scene "$HERE/grasp_scene.usda"); }
   mkdir -p "$log"
 
   echo "=== $name: generating the USD"

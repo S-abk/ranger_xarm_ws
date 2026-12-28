@@ -76,7 +76,7 @@ the same machine. Physics and rendering step together, so every extra render
 product lengthens each step. Since the drive window is in sim time, this no
 longer lowers the drive percentages.
 
-`tools/smoke_test/isaac_moveit.sh [arm|base|grasp]`, same setup, tests MoveIt on
+`tools/smoke_test/isaac_moveit.sh [arm|base|grasp|carry]`, same setup, tests MoveIt on
 the welded arm and on the wheeled robot (all by default, a few minutes):
 joint and tool-pose goals, the gripper, a path around a box and a goal inside
 it that has to be refused. The arm is judged by Isaac's own joint states.
@@ -84,7 +84,8 @@ it that has to be refused. The arm is judged by Isaac's own joint states.
 the arm's work leaves the base where it was. Their box is in MoveIt's
 planning scene only. `grasp` is the one with real contact: it picks a 5 cm,
 100 g block off a table (`grasp_scene.usda`), holds it and puts it back,
-judged by `/ground_truth/contacts`.
+judged by `/ground_truth/contacts`. `carry` does that with the wheeled robot,
+which drives up to the table, and off and back with the block held.
 
 `around the box to A` gets two planning requests, as in `tools/moveit_test`:
 now and then a plan there comes out clipping the box, and MoveIt refuses to

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check MoveIt against a running simulation of the arm.
 
-    moveit_probe.py [--joint-states /isaac_joint_states] [--base | --grasp]
+    moveit_probe.py [--joint-states /isaac_joint_states] [--base] [--grasp]
 
 Plans and executes through move_group's own action, as RViz does: joint
 goals, a tool pose, the gripper, a goal on the far side of a box, and a goal
@@ -17,7 +17,9 @@ path between the two arm poses and removed at the end.
 
 --grasp instead picks the block in grasp_scene.usda off its table, holds it
 and puts it back. Judged by /ground_truth/contacts: which links touch the
-block, and how high the points of contact are.
+block, and how high the points of contact are. With --base as well, the
+wheeled robot first drives away and back up to the table, and carries the
+block on a drive of 0.3 m each way before putting it back.
 
 Prints one PASS/FAIL line per check; exits 0 only if every check passed.
 """
@@ -56,9 +58,8 @@ OK = MoveItErrorCodes.SUCCESS
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--joint-states', default='/isaac_joint_states')
-mode = ap.add_mutually_exclusive_group()
-mode.add_argument('--base', action='store_true')
-mode.add_argument('--grasp', action='store_true')
+ap.add_argument('--base', action='store_true')
+ap.add_argument('--grasp', action='store_true')
 args = ap.parse_args()
 
 rclpy.init()
@@ -194,6 +195,32 @@ def move_arm(name, target, tries=1):
     return result
 
 
+def come_to_rest():
+    """Wait until the base stands still; the seconds that took. After an arc it
+    creeps on for about 2.5 s while the wheels straighten and the parking
+    brake settles, which would count against the arm."""
+    stopped = time.time()
+    spin(1.0)
+    while time.time() - stopped < 10:
+        here = base[-1] if base else None
+        spin(0.5)
+        if here and math.dist(here[:2], base[-1][:2]) < 1e-4:
+            break
+    return time.time() - stopped
+
+
+def drive_to_x(x):
+    """Straight along the world's x axis, which the base must be facing."""
+    cmd = node.create_publisher(Twist, '/cmd_vel', 10)
+    twist, end = Twist(), time.time() + 30
+    while time.time() < end and abs(x - base[-1][0]) > 0.005:
+        twist.linear.x = max(-0.15, min(0.15, x - base[-1][0]))
+        cmd.publish(twist)
+        spin(0.05)
+    cmd.publish(Twist())
+    come_to_rest()
+
+
 def finish():
     node.destroy_node()
     rclpy.shutdown()
@@ -202,7 +229,7 @@ def finish():
 
 
 def grasp():
-    block = (0.5, 0.0, 0.425)       # grasp_scene.usda, in base_footprint
+    block = (0.5, 0.0, 0.425)       # grasp_scene.usda, in the world
     lift = 0.12
     touching, touched = {}, set()   # now: other prim -> {link: contact}; ever: other prims
 
@@ -219,8 +246,12 @@ def grasp():
         sys.exit('FAIL  no /execute_trajectory')
 
     def above_block(height):
+        x, y, _, _, yaw = base[-1] if args.base else (0.0,) * 5     # else welded at the origin
+        dx, dy = block[0] - x, block[1] - y
         pose = Pose()
-        pose.position.x, pose.position.y, pose.position.z = block[0], block[1], block[2] + height
+        pose.position.x = math.cos(yaw) * dx + math.sin(yaw) * dy
+        pose.position.y = -math.sin(yaw) * dx + math.cos(yaw) * dy
+        pose.position.z = block[2] + height
         pose.orientation.x, pose.orientation.w = 1.0, 0.0       # tool pointing down
         return pose
 
@@ -245,8 +276,20 @@ def grasp():
                   for side in ('left', 'right')]
         return all(points), sum(p[2] for p in points if p) / max(1, len([p for p in points if p]))
 
+    if args.base:
+        spin(1.0)
+        if not base:
+            sys.exit('FAIL  nothing on /ground_truth/odom')
+        start = base[-1][0]
+        drive_to_x(start - 0.4)
+        away = start - base[-1][0]
+        drive_to_x(start)
+        # It creeps on a couple of centimetres; above_block() allows for that.
+        check('base drives off and back to the table', away > 0.35 and abs(base[-1][0] - start) < 0.05,
+              f'{away:.2f} m away, back within {1000 * abs(base[-1][0] - start):.0f} mm')
     table = Pose()
-    table.position.x, table.position.z = 0.57, 0.2
+    over = above_block(0.0).position
+    table.position.x, table.position.y, table.position.z = over.x + 0.07, over.y, 0.2
     set_box(table, CollisionObject.ADD, [0.3, 0.5, 0.4])
     _, code = plan_and_execute('xarm6', pose_goal(above_block(lift)))
     down = straight_to(0.0)
@@ -266,6 +309,17 @@ def grasp():
     spin(5.0)
     ok, later = held()
     check('still held 5 s later', ok and abs(later - high) < 0.003, f'slipped {1000 * abs(later - high):.1f} mm')
+
+    if args.base:
+        drive_to_x(start - 0.3)
+        carried, _ = held()
+        away = start - base[-1][0]
+        drive_to_x(start)
+        ok, now = held()
+        check('block carried on a drive', carried and ok and away > 0.25 and abs(now - later) < 0.005,
+              f'{away:.2f} m away and back, slipped {1000 * abs(now - later):.1f} mm')
+        code = straight_to(lift)        # over its place again: the base stops a few mm off
+        check('held over its place', code == OK and held()[0], f'code {code}')
 
     # Let go a little above the table: pressing the block into it holds the
     # arm off its goal, and the controller rightly calls that a failure.
@@ -312,16 +366,7 @@ if args.base:
         cmd.publish(twist)
         spin(0.05)
     cmd.publish(Twist())
-    # After an arc the base creeps on for about 2.5 s while the wheels straighten
-    # and the parking brake settles. Wait that out, or it counts against the arm.
-    stopped = time.time()
-    spin(1.0)
-    while time.time() - stopped < 10:
-        here = base[-1] if base else None
-        spin(0.5)
-        if here and math.dist(here[:2], base[-1][:2]) < 1e-4:
-            break
-    settled = time.time() - stopped
+    settled = come_to_rest()
     if not base:
         sys.exit('FAIL  nothing on /ground_truth/odom')
     travel, turned = math.dist(base[-1][:2], base[0][:2]), base[-1][4] - base[0][4]
