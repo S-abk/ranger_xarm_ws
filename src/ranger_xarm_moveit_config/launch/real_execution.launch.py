@@ -6,7 +6,8 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
-from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import (Command, EqualsSubstitution, FileContent, IfElseSubstitution,
+                                  LaunchConfiguration, PathJoinSubstitution)
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
@@ -18,17 +19,20 @@ def _load_yaml(path):
 
 
 def generate_launch_description():
+    planning_margin = LaunchConfiguration('planning_margin')
     robot_ip = LaunchConfiguration('robot_ip')
     report_type = LaunchConfiguration('report_type')
     laptop_open_angle_deg = LaunchConfiguration('laptop_open_angle_deg')
     start_rviz = LaunchConfiguration('start_rviz')
     trusted_volume_enabled = LaunchConfiguration('trusted_volume_enabled')
+    fix_base_to_world = LaunchConfiguration('fix_base_to_world')
+    planning_frame = LaunchConfiguration('planning_frame')
 
     description_xacro = PathJoinSubstitution([
         FindPackageShare('ranger_xarm_description'), 'urdf', 'ranger_xarm.urdf.xacro'
     ])
 
-    robot_description_content = Command([
+    description_cmd = [
         'xacro ', description_xacro,
         ' use_xarm:=true',
         ' use_static_geometry:=true',
@@ -39,17 +43,40 @@ def generate_launch_description():
         ' xarm_report_type:=', report_type,
         ' xarm_velocity_control:=false',
         ' laptop_open_angle_deg:=', laptop_open_angle_deg,
-    ])
+        ' fix_base_to_world:=', fix_base_to_world,
+    ]
+    robot_description_content = Command(description_cmd)
     robot_description = {
         'robot_description': ParameterValue(robot_description_content, value_type=str)
+    }
+    # move_group plans against the same description with every fixed-structure
+    # collision box grown by planning_margin per side (see planning_margin.xacro in
+    # ranger_xarm_description): MoveIt only checks discrete states, so paths can
+    # graze the structure by ~1-2 mm between them. robot_state_publisher and
+    # ros2_control keep the true geometry.
+    planning_robot_description = {
+        'robot_description': ParameterValue(
+            Command(description_cmd + [' planning_margin:=', planning_margin]), value_type=str)
     }
 
     pkg = Path(get_package_share_directory('ranger_xarm_moveit_config'))
     trusted_volume_config = str(
         pkg / 'config' / 'trusted_manipulation_volume.yaml'
     )
-    srdf_text = (pkg / 'config' / 'ranger_xarm.srdf').read_text(encoding='utf-8')
-    robot_description_semantic = {'robot_description_semantic': srdf_text}
+    # Welded base: the shipped semantic description, planning frame world. Base pose published
+    # by the driver or the filter (fix_base_to_world:=false):
+    #   planning_frame:=odom (default) -- the generated one with a planar virtual joint
+    #     odom -> base_footprint: MoveIt plans in odom and its obstacle map (kept in the
+    #     planning frame) is kept in the world; it depends on odometry;
+    #   planning_frame:=base_footprint -- the shipped one: MoveIt plans in base_footprint, the
+    #     map moves with the robot and does not depend on odometry.
+    # Either way the map was shown right only at rest, 2 s after the base stops, and arm
+    # motion is planned and executed only then (workspace README, "Frames").
+    shipped_srdf = str(pkg / 'config' / 'ranger_xarm.srdf')
+    robot_description_semantic = {'robot_description_semantic': ParameterValue(FileContent(
+        IfElseSubstitution(fix_base_to_world, shipped_srdf, IfElseSubstitution(
+            EqualsSubstitution(planning_frame, 'odom'),
+            str(pkg / 'config' / 'ranger_xarm_mobile_base.srdf'), shipped_srdf))), value_type=str)}
     robot_description_kinematics = {
         'robot_description_kinematics': _load_yaml(pkg / 'config' / 'kinematics.yaml')
     }
@@ -129,6 +156,15 @@ def generate_launch_description():
             '--controller-manager-timeout', '30',
         ],
     )
+    # The teleop trajectory controller (ranger_xarm_teleop), loaded inactive: the teleop
+    # stack's command mux is the only thing that ever activates it (strict switch, arm still).
+    teleop_controller_spawner = Node(
+        package='controller_manager', executable='spawner', output='screen',
+        arguments=[
+            'teleop_arm_controller', '--inactive', '--controller-manager',
+            '/controller_manager', '--controller-manager-timeout', '30',
+        ],
+    )
     
     trusted_volume_filter = Node(
         package='ranger_xarm_moveit_config',
@@ -150,7 +186,7 @@ def generate_launch_description():
         executable='move_group',
         output='screen',
         parameters=[
-            robot_description,
+            planning_robot_description,
             robot_description_semantic,
             robot_description_kinematics,
             {'robot_description_planning': robot_description_planning},
@@ -164,7 +200,9 @@ def generate_launch_description():
             trajectory_execution,
             {'allow_trajectory_execution': True},
             {'moveit_manage_controllers': False},
-            {'publish_robot_description': True},
+            # Not published: /robot_description is robot_state_publisher's true
+            # model; this node's description carries the planning margin.
+            {'publish_robot_description': False},
             {'publish_robot_description_semantic': True},
             {'use_sim_time': False},
         ],
@@ -178,7 +216,7 @@ def generate_launch_description():
         condition=IfCondition(start_rviz),
         arguments=['-d', rviz_config],
         parameters=[
-            robot_description,
+            planning_robot_description,
             robot_description_semantic,
             robot_description_kinematics,
             planning_pipeline,
@@ -186,6 +224,10 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'planning_margin', default_value='0.005',
+            description='Per-side inflation (m) of fixed-structure collision boxes in '
+                        "move_group's description only; 0 = true geometry."),
         DeclareLaunchArgument(
             'robot_ip',
             description='Required IP address of the physical UFACTORY xArm controller.'
@@ -204,6 +246,26 @@ def generate_launch_description():
             ),
         ),
         DeclareLaunchArgument(
+            'fix_base_to_world', default_value='true',
+            description=(
+                'true: the base is welded to world (arm alone; nothing publishes the base pose). '
+                'false: the base driver or the filter publishes odom -> base_footprint; the '
+                'description is rooted at base_footprint and MoveIt plans in odom. '
+                'ranger_xarm_sensors robot.launch.py sets this from enable_base.'
+            ),
+        ),
+        DeclareLaunchArgument(
+            'planning_frame', default_value='odom', choices=['odom', 'base_footprint'],
+            description=(
+                'With the base free (fix_base_to_world:=false): odom plans in the odometry frame '
+                'through a planar virtual joint, so the obstacle map is kept in the world and '
+                'depends on odometry; base_footprint plans on the base, so the map moves with the '
+                'robot and does not depend on odometry. Either way, plan and move the arm only '
+                'with the base at rest, 2 s after it stops. Ignored while the base is welded '
+                '(plans in world).'
+            ),
+        ),
+        DeclareLaunchArgument(
             'trusted_volume_enabled',
             default_value='false',
             description=(
@@ -216,6 +278,7 @@ def generate_launch_description():
         joint_state_broadcaster_spawner,
         gripper_action_proxy,
         trajectory_controller_spawner,
+        teleop_controller_spawner,
         trusted_volume_filter,
         move_group,
         rviz,

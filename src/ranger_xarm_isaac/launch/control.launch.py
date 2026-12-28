@@ -18,10 +18,11 @@ uf_robot_hardware/UFRobotSystemHardware, and here it is
 joint_state_topic_hardware_interface/JointStateTopicSystem, which
 exchanges joint states and commands with Isaac over two topics.
 """
+import importlib.util
 import os
 
 import yaml
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction, RegisterEventHandler
 from launch.event_handlers import OnProcessExit
@@ -43,6 +44,21 @@ def serialise(actions):
             for prev, nxt in zip(actions, actions[1:])]
 
 
+def contacts_port(value):
+    """The relay's UDP port for contacts_port:=, by the same rule as
+    isaac_bringup.py's --contacts-port (isaac_settings.contacts_port): a
+    number as given, or "domain" for 47811 + ROS_DOMAIN_ID."""
+    path = os.path.join(get_package_prefix('ranger_xarm_isaac'), 'lib',
+                        'ranger_xarm_isaac', 'isaac_settings.py')
+    spec = importlib.util.spec_from_file_location('isaac_settings', path)
+    settings = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(settings)
+    try:
+        return settings.contacts_port(value, os.environ)
+    except settings.SettingsError as exc:
+        raise RuntimeError(f'contacts_port:={value}: {exc}') from None
+
+
 def launch_setup(context, *args, **kwargs):
     from uf_ros_lib.uf_robot_utils import generate_ros2_control_params_temp_file
 
@@ -50,6 +66,10 @@ def launch_setup(context, *args, **kwargs):
     drive_base = LaunchConfiguration('drive_base').perform(context).lower() in ('true', '1', 'yes')
     use_suspension = LaunchConfiguration('use_suspension').perform(context)
     odom_tf = LaunchConfiguration('odom_tf').perform(context).lower() in ('true', '1', 'yes')
+    contacts_udp_port = contacts_port(LaunchConfiguration('contacts_port').perform(context))
+    arc_inner = LaunchConfiguration('arc_steering_inner_angle').perform(context).lower()
+    if arc_inner not in ('true', 'false'):
+        raise ValueError(f"arc_steering_inner_angle must be true or false, got {arc_inner}")
     prefix = 'xarm_'
 
     # Reuse xarm's own controller yaml rewriter, exactly as the gz launch
@@ -129,16 +149,23 @@ def launch_setup(context, *args, **kwargs):
         parameters=[{'use_sim_time': True}],
     )
 
-    # d435_link -> the optical frames, as the RealSense driver publishes them
-    # (+Z forward, +X right, +Y down). Colour and depth share one render
-    # product in Isaac, so they share one pose.
-    d435_tfs = [Node(
+    # <camera>_link -> the optical frames, as the RealSense driver publishes
+    # them (+Z forward, +X right, +Y down). Colour and depth share one render
+    # product in Isaac, so they share one pose. One pair per camera, and the
+    # only publishers of those frames: isaac_sensors.py keeps the camera prims
+    # out of its transform tree. The wrist D435 sits on the plate between the
+    # xArm flange and the gripper, so it exists only with add_gripper.
+    camera_names = ['gantry_d455']
+    if add_gripper.lower() in ('true', '1', 'yes'):
+        camera_names.append('wrist_d435')
+    camera_tfs = [Node(
         package='tf2_ros', executable='static_transform_publisher',
-        name=f'{frame}_static_tf', output='log',
+        name=f'{cam}_{kind}_optical_static_tf', output='log',
         arguments=['--roll', '-1.5707963267948966', '--yaw', '-1.5707963267948966',
-                   '--frame-id', 'd435_link', '--child-frame-id', frame],
+                   '--frame-id', f'{cam}_link',
+                   '--child-frame-id', f'{cam}_{kind}_optical_frame'],
         parameters=[{'use_sim_time': True}],
-    ) for frame in ('d435_color_optical_frame', 'd435_depth_optical_frame')]
+    ) for cam in camera_names for kind in ('color', 'depth')]
 
     # Isaac publishes /clock through the bridge, so everything here runs
     # on sim time and stays aligned with the physics step.
@@ -189,7 +216,7 @@ def launch_setup(context, *args, **kwargs):
     # isaac_bringup.py sends over UDP (see isaac_contacts.py).
     contact_relay = Node(
         package='ranger_xarm_isaac', executable='isaac_contact_relay.py',
-        output='screen', parameters=[{'use_sim_time': True}],
+        output='screen', parameters=[{'use_sim_time': True, 'port': contacts_udp_port}],
     )
 
     jsb = spawner('joint_state_broadcaster')
@@ -221,7 +248,8 @@ def launch_setup(context, *args, **kwargs):
                  # clock step as 10 ms, so the limit, speed_ki and
                  # brake_delay were effectively 0.6 m/s^2, 2.4 and 0.5 s.
                  parameters=[{'use_sim_time': True,
-                              'command_mode': 'velocity'}]),
+                              'command_mode': 'velocity',
+                              'arc_steering_inner_angle': arc_inner == 'true'}]),
             # Dead reckoning from the wheel encoders, which is what the
             # real platform can know. Isaac's own chassis pose is ground
             # truth and publishes on /ground_truth/odom instead.
@@ -231,7 +259,7 @@ def launch_setup(context, *args, **kwargs):
         ]
 
     return [
-        rsp, ouster_tf, *d435_tfs, effort_filter, command_merger, contact_relay,
+        rsp, ouster_tf, *camera_tfs, effort_filter, command_merger, contact_relay,
         control_node, jsb,
         # One spawner at a time. Firing them together on the same event had
         # four of them calling load_controller and configure on a
@@ -272,5 +300,21 @@ def generate_launch_description():
                                           'Two publishers on one edge is not '
                                           'reported as an error; TF simply '
                                           'returns whichever arrived last.'),
+        DeclareLaunchArgument('contacts_port', default_value='47811',
+                              description='UDP port of the collision ground truth from '
+                                          'isaac_bringup.py; must match its --contacts-port. '
+                                          '"domain": 47811 + ROS_DOMAIN_ID (domains 0-101; '
+                                          '47811 with no domain set), for stacks side by '
+                                          'side on one machine.'),
+        DeclareLaunchArgument('arc_steering_inner_angle', default_value='true',
+                              description='The steering value the simulated driver sends '
+                                          'for an arc, as the base driver\'s parameter of '
+                                          'the same name. true (default): the inner wheels\' '
+                                          'angle, so the base turns about the commanded '
+                                          'radius (0.542 m for a radius from 0.4764 m, '
+                                          'below which it spins, to 0.542 m: the driver\'s '
+                                          'clamp). false: the central angle, as the driver '
+                                          'did before, so the base turns about the radius '
+                                          'plus half the track. Used with drive_base:=true.'),
         OpaqueFunction(function=launch_setup),
     ])

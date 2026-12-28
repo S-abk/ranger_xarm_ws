@@ -29,10 +29,21 @@ OUSTER_HOST   =
 HOST_IP       = 
 IFACE         = 
 CAN_DEV       = can0
-RPLIDAR_PORT  = /dev/ttyUSB0
+RPLIDAR_PORT  = /dev/rplidar_a1
 ```
 
+(`/dev/rplidar_a1` and `can0` are the launch defaults. The RPLIDAR default
+assumes a udev rule that names the device, which is not part of this
+repository; without one, use its `/dev/serial/by-id/...` path.)
+
 ## 2. Host prerequisites
+
+**Drivers.** The base, lidar and camera drivers, and where each comes
+from, are in the README under
+[Hardware dependencies](../README.md#hardware-dependencies). With the
+workspace chain you launch from sourced, `python3 tools/deps/deps.py check
+hardware` lists anything missing and which workspace each driver is found
+in; it starts nothing.
 
 **UDP receive buffers.** Without these the kernel silently drops lidar packets
 and the sensor reads as roughly half rate. Symptom: `RcvbufErrors` climbing in
@@ -134,14 +145,24 @@ ros2 launch ranger_xarm_sensors robot.launch.py \
     ouster_sensor_hostname:=<OUSTER_HOST> \
     ouster_udp_dest:=<HOST_IP> \
     can_device:=<CAN_DEV> \
-    rplidar_serial_port:=<RPLIDAR_PORT>
+    rplidar_serial_port:=<RPLIDAR_PORT> \
+    gantry_d455_serial_no:=<GANTRY_D455_SERIAL> \
+    wrist_d435_serial_no:=<WRIST_D435_SERIAL>
 ```
 
-Every subsystem is an `enable_*` argument, so a partial robot needs no edits:
+The two camera serials are required while their camera is enabled and have no
+default; the launch refuses to start without them rather than bind whichever
+RealSense it finds first. Digits only (a leading `_` is ignored). Run
+`rs-enumerate-devices` on the robot with both cameras plugged in and use each
+`Serial Number` line, matched to its model (D455 gantry, D435 wrist).
+
+Every subsystem is an `enable_*` argument, so a partial robot needs no edits
+(a camera that is off needs no serial):
 
 ```bash
 ros2 launch ranger_xarm_sensors robot.launch.py robot_ip:=<XARM_IP> \
-    enable_base:=false enable_rplidar:=false enable_ouster:=false
+    enable_base:=false enable_rplidar:=false enable_ouster:=false \
+    enable_gantry_d455:=false enable_wrist_d435:=false
 ```
 
 ## 5. Verification — what healthy looks like
@@ -155,9 +176,21 @@ Measured on a working system, so treat large deviations as real:
 | Arm pose is real | `ros2 topic echo /joint_states --once` | matches where the arm physically is — all zeros usually means it is *not* reading the arm |
 | Lidar | `ros2 topic hz /ouster/points` | 10 Hz standalone; 8–9 Hz under full load is contention, not loss |
 | Lidar cloud | `ros2 topic echo /ouster/points --once --field width` | 1024 (and height 128 for a 128-beam unit) |
-| Camera | `ros2 topic hz /camera/d435/depth/image_rect_raw` | ~15 Hz |
 | Sensor mounting | `ros2 run tf2_ros tf2_echo base_footprint os_sensor` | resolves; z ≈ 1.47 m |
 | Kernel not dropping | `grep -A1 ^Udp: /proc/net/snmp` | `RcvbufErrors` **not increasing** between samples |
+
+**Not yet measured.** Both cameras started from the apt driver in a full
+bring-up on a robot (2026-11-28), but their rates were not read. The values below
+are what the launch configuration asks for (`depth_profile` default
+`640x480x15` in `d400_camera.launch.py`), not readings from a working system,
+so a deviation may mean the expectation is wrong rather than the hardware.
+Whoever first measures them should move each row into the table above with the
+observed value.
+
+| Check | Command | Expected (unmeasured) |
+| --- | --- | --- |
+| Gantry camera (D455) | `ros2 topic hz /camera/gantry_d455/depth/image_rect_raw` | ~15 Hz, from the configured profile |
+| Wrist camera (D435) | `ros2 topic hz /camera/wrist_d435/depth/image_rect_raw` | ~15 Hz, from the configured profile |
 
 ## 6. Things that will catch you
 
@@ -170,9 +203,11 @@ takes whichever arrived last and the symptom looks like a bad sensor.
 kinematic chain is never exercised. Passing that rung does not mean planning
 will work.
 
-**In `display.launch.py` there is no `base_footprint`.** It is published at
-runtime by `robot.launch.py`, not defined in the URDF. Set RViz's Fixed Frame
-to `base_link` or you get an empty view.
+**In `display.launch.py` RViz starts with its default Fixed Frame, `map`,
+which nothing publishes.** Set it to `base_footprint` or `base_link` or you
+get an empty view. Both are in the URDF: `base_footprint` is the robot's
+root link (welded under a `world` link by default) and `base_link` hangs
+below it.
 
 **The gripper's initial state is assumed, not measured** —
 `xarm_drive_joint = 0.0`. If it is physically elsewhere, MoveIt's model is

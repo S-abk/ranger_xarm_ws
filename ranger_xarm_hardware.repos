@@ -1,0 +1,47 @@
+# Drivers the physical robot needs that no rosdep rule supplies. Simulation
+# does not need any of this; see "Running the physical robot" in README.md.
+#
+# Use it ONE of two ways, never both on the same machine:
+#   a) a separate driver workspace, built and sourced before this one:
+#        mkdir -p ~/ranger_drivers_ws/src && cd ~/ranger_drivers_ws
+#        vcs import --recursive src < ~/ranger_xarm_ws/ranger_xarm_hardware.repos
+#   b) no driver workspace at all: import into this workspace's src/.
+# Doing b) on top of a driver workspace that already has these packages puts
+# two copies on the path, and whichever is found first wins.
+#   python3 tools/deps/deps.py check hardware
+# reports where each driver is found and warns about duplicates.
+#
+# The other run-time packages of the hardware launch files come from apt
+# through rosdep (ouster_ros, realsense2_camera, robot_localization).
+#
+# Every pin below was confirmed against a robot, on the date its comment
+# gives (ranger_ros2 on 2026-12-03, the others on 2026-11-28); each says
+# how. sllidar_ros2 also needs
+# patches/sllidar_ros2_stop_scan.patch applied after the import (README).
+repositories:
+  # ranger_base and ranger_msgs: the Ranger CAN driver. A fork, because the
+  # vendor's jazzy branch does not support the Ranger Mini V3. Also builds
+  # four packages this workspace does not use (ranger_bringup,
+  # ranger_mini_v3_description, ranger_mini_v3_sim,
+  # ranger_mini_v3_sim_messenger).
+  ranger_ros2:
+    type: git
+    url: https://github.com/S-abk/ranger_ros2.git
+    # Branch jazzy, with the motion and odometry fix and the parameter
+    # arc_steering_inner_angle (off by default at this commit). A robot ran
+    # this commit on 2026-12-03, with the parameter on, as the launch files
+    # here now pass it by default. The next commit on jazzy makes the
+    # parameter default to true; it has not run on a robot.
+    version: 479a18c8d1609eb3ac129402e6431914a5f3dbd5
+  # ugv_sdk: the vendor's CAN SDK that ranger_base builds on.
+  ugv_sdk:
+    type: git
+    url: https://github.com/agilexrobotics/ugv_sdk.git
+    version: f2704eacdc90357078cd93ec60aae08bb4baab35  # the commit the robot ran, 2026-11-28
+  # sllidar_ros2: the RPLIDAR A1 driver.
+  sllidar_ros2:
+    type: git
+    url: https://github.com/Slamtec/sllidar_ros2.git
+    # The commit the robot ran, 2026-11-28, plus one uncommitted change it
+    # runs with: patches/sllidar_ros2_stop_scan.patch.
+    version: 34300099fadfc772965962dec837bf436706188f

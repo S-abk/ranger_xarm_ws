@@ -3,7 +3,7 @@
   <name>ranger_xarm_bringup</name>
   <version>0.5.1</version>
   <description>Base bringup for the Ranger Mini V3 + xArm 6 mobile manipulator: CAN driver, odometry TF and the cmd_vel deadman.</description>
-  <maintainer email="user@example.com">Ranger xArm project</maintainer>
+  <maintainer email="117982032+S-abk@users.noreply.github.com">Ranger xArm project</maintainer>
   <license>BSD-3-Clause</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
@@ -16,6 +16,8 @@
   <!-- lidar_odometry:=true in ekf_odom_imu.launch.py; built from source,
        see ranger_xarm.repos -->
   <exec_depend>kiss_icp</exec_depend>
+  <!-- ekf_node in ekf_odom_imu.launch.py -->
+  <exec_depend>robot_localization</exec_depend>
   <exec_depend>ranger_msgs</exec_depend>
   <exec_depend>ranger_xarm_description</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
@@ -28,6 +30,8 @@
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>control_msgs</exec_depend>
   <exec_depend>trajectory_msgs</exec_depend>
+
+  <test_depend>ament_cmake_pytest</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

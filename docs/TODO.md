@@ -4,6 +4,385 @@ Outstanding items found while bringing this workspace up in simulation.
 Each one names the repo it applies to, because some belong to upstream
 `xarm_ros2` rather than here.
 
+**Dated measurements.** The sections marked *(dated 2026-09-27)* were
+measured with the masses before 2026-11 (simulated robot 102.2 kg) and
+before three changes to the 4WIS controller: the Ranger's steering modes
+(2026-09-28), rest straight ahead with speed-error integration
+(2026-09-30), and integration over the measured tick (2026-10-30). They
+were not re-measured and no longer describe `main`, whatever the masses:
+`main` at `ad0d807`, still with the old masses, gives 0.24 % wheel-odometry
+error on `empty_ground` (not 0.13 %) and 80 % of the commanded yaw rate in
+the flat arc (not 100 %). The figures before and after the masses
+changed are in "Measured: before and after the mass correction". Since
+2026-12-04 the simulated base turns an arc at the commanded radius by
+default (`arc_steering_inner_angle`): the arc and sweep rows of that table
+were measured with the old arcs, and today's arc figures are in "Measured:
+the arc setting in simulation".
+
+---
+
+## Open: the simulated springs act softer than their stated stiffness
+
+**Repo:** this one · **Files:** `urdf/ranger_wheels.xacro`,
+`config/mass_properties.yaml` (`ranger_xarm_description`)
+
+The suspension is described at 20,000 N/m per corner. Two measurements of
+this simulation, made by different methods, find it softer:
+
+- the base's rest state in gz (four corners, least squares over the
+  suspension positions, with the masses gz reports loading) fits
+  17,154 N/m, 0.86 of the stated value;
+- a downstream measurement of the same simulation, by another method,
+  gave 0.87 of the stated stiffness.
+
+The cause is not established. The stiffness is unchanged; the per-axle
+rest settings (`suspension_rest` in `mass_properties.yaml`) were trimmed
+from measured positions in gz, so they absorb whatever the cause is there.
+Isaac builds its springs from the same values and may not share the
+cause, so its base may rest a few millimetres off.
+
+## Open: the real base rests level under a rear-heavy load
+
+**Repo:** this one · **File:** `config/mass_properties.yaml`
+(`ranger_xarm_description`)
+
+On the robot, with everything on board, the chassis top face measures
+level front to rear within the reading error (steel rule, four corners,
+one measurement). The load is rear-heavy: the sprung corner loads are
+about 20-23 kg at the front and 35-38 kg at the rear. Equal springs at
+the described 20,000 N/m with equal preload would put the rear about
+7 mm lower. Either the real springs, their preload or the real load
+differ from the description. The simulation is set level by giving the
+rear a larger rest preload (20.4 mm against 12.3 mm), not by changing
+the stiffness. To settle: measure spring rate and preload per corner on
+the base. Not yet done.
+
+**Height and lean, measured 2026-11-28** (the loaded robot): the
+top face of the chassis is 325 mm above the floor, against 330.0 mm in the
+description; it rests level front to rear; and it sits 5 mm lower on its
+left, the same after turning the robot round on the spot, so not the
+floor. The lean is in the suspension: the body sits 5 mm higher over the
+right-hand knuckles. The spring units have not been inspected. Calibration
+(`ground_z_nom`, any lean) is not changed.
+
+## Open: `move_group` crashes in `getOctomapMsg` with the obstacle map on
+
+**Repo:** upstream MoveIt (2.12.4 from the distribution), seen through
+`tools/smoke_test/obstacle_map.sh`
+
+With the obstacle map on, `move_group` has died with a segmentation fault
+(exit -11) inside `PlanningScene::getOctomapMsg`, while serving
+`/get_planning_scene`. The check's next scene request then returns
+nothing, and `octomap_cells.py` stops with "no planning scene". Seen
+**2 times in 5 runs** of the check (2026-11-27/28: once with the old
+masses, once with the corrected ones; each repeat passed). Separately,
+`move_group` exits -11 at shutdown in most runs, after the check has
+finished.
+
+Likely cause, from reading MoveIt 2.12.4's source at its tag (not shown
+with a debugger): the callback behind `/get_planning_scene`
+(`PlanningSceneMonitor::getPlanningSceneServiceCallback`,
+`planning_scene_monitor.cpp` line 668) takes the scene mutex (line 678)
+but not the octree's read lock. The point-cloud updater writes the octree
+under the octree's write lock alone (`pointcloud_octomap_updater.cpp`
+lines 362-383), and `PlanningScene::getOctomapMsg` serialises the tree
+with no lock of its own (`planning_scene.cpp` from line 916). The
+scene-publishing thread does take the read lock (lines 473, 502, 534). So
+a request for the whole scene while the map is updating can crash
+`move_group`. Upstream `main` (5399d29) and `jazzy` (daf89d3) still have
+it. To fix upstream, not here.
+
+**The check no longer calls the service.** Since 2026-11-28 the obstacle-map
+check reads the map from the scene `move_group` publishes on
+`/monitored_planning_scene` (that thread takes the read lock) and never
+calls `/get_planning_scene`. In simulation on 2026-11-28, six runs of the
+check as it was gave one crash during operation, in the service callback
+in `getOctomapMsg`; six runs of the changed check gave none, each passing
+with the welded control failing as it must. Six clean runs would also
+come by chance about one time in twenty at the earlier rate (2 in 5),
+and about one time in three at that day's (1 in 6), so the reason to
+expect no more of these crashes from the check is that it no longer
+makes the request. The segmentation fault at shutdown is unchanged: it
+came in most runs of both sets, and every complete stack trace of it
+runs through the destructors as `move_group` shuts down (`MoveItCpp`
+down to `rclcpp::CallbackGroup`), never through `getOctomapMsg`; two
+traces were cut off when the launch was stopped.
+
+**It remains for every other client of the service.** RViz's planning
+display and MoveIt Servo's start-up both request the whole scene. On a
+robot with `moveit_ros_perception` installed the map builds whenever the 3D
+lidar runs beside `move_group`. A full bring-up on a robot (2026-11-28,
+about seven and a half minutes, 3D lidar on) did not crash; whether any
+client requested the whole scene during it is not recorded. The README's
+rule until it is fixed: do not run the 3D lidar together with a client
+that requests the whole scene; the simplest form is `enable_ouster:=false`
+for sessions with arm motion, which means no obstacle map.
+
+## Open: what the first full bring-up on a robot left (2026-11-28)
+
+**Repo:** this one, and the drivers named · **Seen:** the logs of
+`robot.launch.py` with arm, base, both lidars and both cameras, about seven
+and a half minutes, ended by Ctrl-C (this workspace at `ad0d807`).
+
+- **The RPLIDAR node logged `Can not start scan: 80008002` once** (a
+  timeout from the device). Whether it published scans afterwards, or at
+  all in the full bring-up, is not known. The robot's driver carries an
+  uncommitted change in its `stop_motor` service, the routine a recovery
+  would use (`patches/sllidar_ros2_stop_scan.patch`); why it was made is
+  not recorded. To settle: `ros2 topic hz` on its scan topic in a full
+  bring-up. **On 2026-12-03 it did not answer at all** (next section).
+- **Exits at shutdown, none during operation:** `move_group` and the
+  Ouster driver end with a segmentation fault; the base driver,
+  `cmd_vel_deadman.py` and `gripper_action_proxy.py` end with code 1.
+  The last two are this repository's own scripts: proposed, not made, a
+  clean exit on interrupt for both. The base driver's exit is the driver
+  repository's matter.
+- **Not done on a robot:** the items listed under "Fixed in simulation, to
+  confirm on the robot" below.
+
+## Open: the RPLIDAR did not answer (2026-12-03)
+
+**Repo:** the robot (hardware or the 2D lidar's driver), recorded here ·
+**Seen:** on a robot on 2026-12-03, this workspace at `6e81431`.
+
+The 2D lidar's driver ended with an operation time-out at its first request
+to the device in every start: in the bring-up, started alone, and after its
+cable was plugged in again. Its local change was checked and equals
+`patches/sllidar_ros2_stop_scan.patch`. Cause not found; not worked on
+here. Until it is settled the robot has no `/scan`.
+
+## Open: the obstacle map held cells on the arm itself (seen once)
+
+**Repo:** this one · **Seen:** once, in simulation on 2026-11-28, in one of
+the obstacle-map check's runs (mobile variant, before the box was placed).
+
+The check's first plan to J*, with no box present, failed: the start state
+was in contact with the map, which held cells on the arm's own links 2
+to 4 (`<octomap>` against `xarm_link2`, `xarm_link3`, `xarm_link4`). The
+second attempt planned, and the run passed. In the other 24 variant runs
+that day, the first attempt planned each time. Not explained: MoveIt's
+point-cloud updater is meant to filter the robot's own links out of the
+map. It matters for any later use of the map with arm motion, since a
+map holding the arm makes the start state invalid and planning fails
+until those cells clear.
+
+## Open: the simulated description changes text on every start
+
+**Repo:** this one · **Found by:** the teleop stack, whose model fingerprint
+therefore cannot show "same model" across starts. Not fixed here: changing
+it changes a launch file.
+
+`sim.launch.py` builds the controller parameters with
+`generate_ros2_control_params_temp_file` (from `uf_ros_lib`), which writes
+them to a new temporary file on each start, and passes that file's path into
+the description as `xarm_ros2_control_params`. The path, and with it the
+description's text and any hash of it, differs on every start even when
+nothing else does. The Isaac launch builds the same temporary file but does
+not pass it into the description.
+
+## Measured on the real base: arcs and wheel odometry (2026-11-28)
+
+**Repo:** the base driver (arc curvature); this one records the figures.
+From the base driver's hardware recordings (both spin directions, arcs,
+sideways):
+
+- **Arcs** came out at 73-77 % of the commanded yaw rate: 88-92 % of the
+  commanded speed and 83-84 % of the commanded curvature. **Superseded on
+  2026-12-03** (next section): with the driver's `arc_steering_inner_angle`
+  on, arcs hold the commanded curvature, and the launch files here now
+  pass it on by default.
+- **Wheel odometry** follows each single move in position and heading
+  to within about a degree. Each spin leaves up to about half a degree it
+  does not see; driving sideways the base really yaws 1.2-2.5 degrees per
+  metre, which a wheel model cannot see either. Heading over several moves
+  must come from a gyroscope; the filter (`ekf_odom_imu`) has not been run
+  on a robot. Hence the README's advice to plan in `base_footprint` on the
+  real robot.
+
+## Measured on the real base: arcs at the commanded radius (2026-12-03)
+
+**Repo:** the base driver (its parameter `arc_steering_inner_angle`); this
+one passes it and records the figures · **On:** this workspace at
+`6e81431`, the driver at `479a18c`, started by hand with the parameter on.
+
+- **1 m arcs** at 0.05 and 0.10 m/s, forward and backward, to either side:
+  inner wheels 0.292-0.293 rad, outer 0.205-0.206; 0.97-1.03 of the
+  commanded curvature depending on the window and path method; steady yaw
+  rate 0.90-0.94 of the command. With the parameter off the same day:
+  0.84-0.85 of the curvature, yaw rate 0.76.
+- **Arcs commanded at 0.5 m:** the clamp acts (inner 0.600-0.601 rad, outer
+  0.328) and the base drives about 0.54 m, as the arithmetic gives (0.542).
+- **Speed:** at 0.05 m/s the wheels deliver 0.94-0.95 of the commanded
+  speed, straight and in arcs alike; late in a 3 s hold at 0.20 m/s the
+  speed is 0.99 of the target; a step to 0.20 m/s overshoots to 1.28 times
+  the target, the same command ramped at 0.2 m/s² to 1.07.
+- **Odometry in an arc:** the driver's twist reads 3 % (at 1 m) to 10 % (at
+  0.542 m) more speed than its own pose advances by.
+- **Parked base, arm moved briskly for two minutes:** the base's odometry
+  stayed at rest (never above 0.002 m/s, turn rate zero).
+
+The launch files now pass `arc_steering_inner_angle` (default true) to the
+driver, and the simulated controller has the same setting, also on by
+default ("Measured: the arc setting in simulation" below). The driver's
+commit that makes the parameter true by default has not run on a robot.
+
+## Measured: before and after the mass correction
+
+Both sets ran back to back on one machine, 2026-11-27 23:13 to
+2026-11-28 01:53, with the same scripts. The `main` side ran from its own
+worktree and install.
+
+- **Before.** Masses of `main` `ad0d807` (simulated robot 102.2 kg).
+- **After.** Masses of this change (132.4 kg; base 75 kg, structure
+  44.5 kg; rest settings 12.3 mm front, 20.4 mm rear).
+
+Each side: rest ×3, stop ×9, crab ×3 per surface, arc ×3 per surface,
+sweeps 5 trials (`empty_ground`, `low_friction`) or 10
+(`mixed_surface`, `rough_ground`), both smoke tests and the obstacle-map
+check. Real-time factor: 0.997-1.00 in the sessions without sensors;
+0.61-0.75 in the sweeps, varying by run on either side. The `low_friction`
+sweep and the first `mixed_surface` half were each rerun as a before/after
+pair, because their speed differed by more than 0.05; the pairs are used.
+
+| result | before (102.2 kg) | after (132.4 kg) | verdict |
+| --- | --- | --- | --- |
+| rest: `base_link` height against 0.327 m | +0.36 mm | 0.00 mm | target met |
+| rest: pitch / roll | 0.40 deg rear down / 0.04 deg left down | 0.01 deg rear down / 0.27 deg right down | target met (roll reported) |
+| stop from 0.2 m/s: distance / time | 0.020 m / 0.208 s | 0.019 m / 0.211 s | unchanged |
+| stop from 0.2 m/s: peak pitch change | 0.76 deg | **1.05 deg** | worse |
+| arc, flat / rough: yaw rate of command | 80 / 78 % | 80 / 78 % | unchanged |
+| arc, flat / rough: heading over the arc | 110.8 / 108.8 deg | 110.8 / 107.8 deg | unchanged (rough: -0.97 against a ±1.0 deg band) |
+| crab, `crab_timeline.py`, flat and `low_friction` | sweep 0.35 s, errors <= 0.01 deg | sweep 0.35 s, errors <= 0.02 deg | unchanged |
+| crab, `crab_probe`, odometry yaw error | +0.02 / +0.03 deg | **+0.09 deg** | worse |
+| sweep `empty_ground`: wheel odometry | 0.24 %, +0.33 deg | 0.17 %, +0.26 deg | better |
+| sweep `empty_ground`: EKF | 0.06 %, +0.04 deg | 0.05 %, **+0.09 deg** | yaw worse |
+| sweep `low_friction`: wheel odometry | 0.15 %, +0.21 deg | 0.13 %, +0.19 deg | unchanged |
+| sweep `low_friction`: EKF | 0.06 %, +0.02 deg | 0.08 %, **+0.15 deg** | yaw worse |
+| sweep `mixed_surface`: wheel odometry, median of trials >= 0.35 % | 0.43 % (10 of 10) | **1.02 %** (4 of 10) | worse * |
+| sweep `mixed_surface`: wheel odometry, median of trials below 0.60 % (not pre-specified) | 0.415 % (8 of 10) | 0.33 % (7 of 10) | not judged |
+| sweep `mixed_surface`: divergent trials (wheel > 0.60 %) | 2 of 10 (0.72, 2.06 %) | **3 of 10** (0.84, 1.20, 1.45 %) | worse (limit 3) |
+| sweep `mixed_surface`: EKF, trials <= 0.10 % (median) | 0.03 % | 0.03 % | unchanged |
+| sweep `rough_ground`: wheel odometry, tracked trials (median) | 1.97 % (8 of 10) | 2.14 % (8 of 10) | unchanged |
+| sweep `rough_ground`: EKF, all trials | 0.63 %, +0.08 deg | 0.69 %, +0.55 deg | unchanged (bands ±0.34 %, ±0.68 deg) |
+| smoke tests (arm, base) | PASS, PASS | PASS, PASS | unchanged |
+| obstacle-map check | PASS | PASS (second attempt; the first crashed, see above) | unchanged |
+
+\* The trials that follow the usual path scored 0.40 - 0.46 % before and
+0.31 - 0.34 % after, below the 0.35 % cut, so after the change the
+">= 0.35 %" group holds only the three divergent trials and one at
+0.55 %. The two medians therefore describe different sets of trials. The
+row is shown as the comparison judges it.
+
+The heavier robot pitches more when it stops, and the EKF and
+crab odometry headings drift by about 0.05-0.13 deg more. None of these
+was retuned: the controller, its limits, the springs and the worlds are
+unchanged. `mixed_surface` and `rough_ground` contain trials that leave
+the usual path from identical starts, on `main` too, so their means are
+not compared.
+
+**Reviewer's reading** (the results above are recorded as judged; this is
+an interpretation):
+- The stop pitch and the heading shifts are deterministic effects of the
+  true mass on unchanged springs.
+- `mixed_surface`, over every run of this measurement: `main` diverged in
+  3 of 25 trials, the corrected masses in 5 of 15. That is not
+  established as a difference (one-sided p 0.11). The limit of three was
+  set on an assumed rate of 1 in 20, which `main`'s own runs
+  contradicted.
+- The cluster-median row stays as judged, with its footnote. The median
+  of the trials below 0.60 % beside it was not pre-specified.
+
+## Measured: the arc setting in simulation
+
+Gazebo only, on one laptop, 2026-12-04 16:40 to 18:10, back to back with
+the same scripts and the same masses (132.4 kg):
+
+- **Before:** `main` `6e81431`, whose controller has no setting (its arcs
+  turn about the radius plus half the track).
+- **After:** the controller with `arc_steering_inner_angle` at its
+  default, true.
+
+Each side ran rest ×3, stops ×9, `crab_timeline.py 3` and `crab_probe` ×3
+per surface, arcs ×3 per surface, three sessions with the spin before
+anything arc-dependent, the base smoke test, and five sweep trials on
+`empty_ground` and `low_friction`. Real-time factor: 0.995-1.022 in the
+sessions; in the sweeps 0.69-0.76 after, 0.35-0.73 before (the laptop's
+speed varied). Within each side the rest and the arcs' yaw rates, steering
+and wheel speeds repeat to the printed digit; arc headings vary by up to
+0.4 deg between runs.
+
+| result | before | after | verdict |
+| --- | --- | --- | --- |
+| arc, flat (0.30 m/s, 0.40 rad/s: 0.75 m): ground-truth yaw rate | 80 % | **100 %** | as expected (band 100 ±3 %) |
+| arc, flat: heading over the 6 s arc (commanded 137.5 deg) | 110.6-111.0 deg | 138.0-138.1 deg | |
+| arc, flat: steering, front left / right | 18.3 / 12.5 deg | 23.6 / 14.8 deg | the inner and outer angles for 0.75 m |
+| arc, flat: wheel speed against the geometric target / fit residual | +3 / -5 % / 0.0000 m/s | 0 / 0 % / 0.0000 m/s | |
+| arc, rough | 78 %, 107.5-107.8 deg | **98 %**, 136.2-136.6 deg | |
+| arc commanded at 0.5 m (0.20 m/s, 0.40 rad/s), flat | 73 %, 100.6-100.7 deg | **92 %**, 126.6-126.9 deg | the clamp: 0.5 / 0.542 m, as on the robot |
+| the same with `arc_steering_inner_angle:=false` (after side, ×1) | | flat arc equal to a `main` run line for line (111.0 deg) | the old arcs |
+| `crab_timeline.py 3` with `:=false` (×1) | crab at +53.8 deg; sweep 0.34 s, crab 3.66 s | +53.8 deg; sweep 0.36 s, crab 3.64 s | heading identical; the times not identical to the printed digit, as was fixed beforehand (`main` gave 0.34-0.36 s on 2026-11-27) |
+| rest: height, pitch, roll, suspension | 0.00 mm, 0.01 deg, 0.27 deg | identical | unchanged |
+| stop from 0.2 m/s: distance / time / peak pitch (9) | 0.0196 m / 0.208 s / 1.052 deg | 0.0197 m / 0.209 s / 1.051 deg | unchanged (bands ±0.002 m, ±0.02 s, ±0.05 deg) |
+| spin 0.5 rad/s, first after rest and stops | 100 %; 170.9-171.4 deg | 100 %; 170.9-171.0 deg | rate, steering and wheel speeds identical; the heading not identical to the printed digit, as was fixed beforehand, but within the spread `main` showed in the same runs |
+| `crab_probe`, flat, both starts: odometry yaw error | +0.02 deg | +0.02 deg | unchanged |
+| `crab_timeline.py 3`: crab at heading (after a 3 s arc) | +53.8 to +54.1 deg | +66.4 to +66.7 deg | follows the arc |
+| `crab_timeline.py 3`: sweep time / yaw errors | 0.34 s / <= 0.02 deg | 0.34-0.36 s / <= 0.01 deg | within ±0.04 s / ±0.05 deg |
+| `crab_probe`, `low_friction`: odometry yaw error | +0.09 deg | +0.03 deg | follows the arc (below) |
+| smoke test, base: forward / crab / spin | PASS; 93 / 90 / 95 % | PASS; 93 / 89 / 94 % | PASS; within a point |
+| sweep `empty_ground`: net heading; wheel odometry | 109 deg; 0.17-0.18 %, +0.26 deg | 135.7 deg; 0.17-0.19 %, -0.22 deg | the path changed: reported, not judged |
+| sweep `low_friction`: net heading; wheel odometry | 109 deg; 0.12-0.14 %, +0.19 deg | 135.7 deg; 0.15-0.16 %, -0.17 deg | the path changed: reported, not judged |
+
+**The simulated base now turns at the commanded radius; the real base
+turns at its curvature but slower.** On the robot (2026-12-03) the
+curvature was 0.97-1.03 of the command and the steady yaw rate 0.90-0.94.
+The simulated base models none of the three speed effects measured there
+(0.94-0.95 of the commanded speed at 0.05 m/s, 0.99 late in a hold at 0.20
+m/s, overshoot to 1.28 after a step), so it reaches 100 %. Nothing was
+tuned for the gap.
+
+**`crab_probe` on `low_friction` starts where the preceding probe left the
+base.** In that session `crab_probe` runs straight after
+`crab_timeline.py`, with no pose reset between them, so after the arc it
+starts at about +66.5 deg instead of +53.8. Run on the branch with
+`arc_steering_inner_angle:=false`, the same session gives +0.09 deg as on
+`main` (crab heading +54.0 deg; recorded on `main` earlier, +53.7 to
++54.1). On `empty_ground` the spin probe resets the pose before it, and
+the result is unchanged.
+
+**Not re-measured:** the `mixed_surface` and `rough_ground` sweeps of
+"Measured: before and after the mass correction", which were measured with
+the old arcs. **Isaac: NOT RUN** for arcs; `arc_probe.py` is gz-only.
+Isaac's smoke test drives forward, crab and spin.
+
+## Fixed: a reverse arc turned against the command in simulation (2026-12-04)
+
+**Repo:** this one (`ranger_4wis_controller.py`) · **Found:** in review,
+2026-12-04 · **Fixed:** 2026-12-04.
+
+From the steering modes (2026-09-28) to this fix, with either arc setting,
+the simulated controller (Gazebo and Isaac use the same one) turned a
+reverse arc the wrong way: `linear.x` < 0, `linear.y` = 0, and a radius
+|vx| / |wz| of at least 0.4764 m (below it the base spins in place). It
+returned the turn rate as
+|vx| / r times the sign of wz · vx. The base driver signs its steering by
+wz · vx, so the real base turns with the sign of `angular.z` forward and
+backward. On the robot on 2026-12-03 it turned with the sign of wz in both
+backward arcs. The turn rate now takes the sign of wz, and its magnitude is
+unchanged.
+
+Gazebo, `empty_ground`, one reverse arc from rest (`arc_probe.py rev 0
+-0.30 0 0.40`: 0.75 m backward, commanded to yaw counter-clockwise):
+
+| | yaw rate, ground truth | heading over 6 s (commanded +137.5 deg) |
+| --- | --- | --- |
+| before the fix | -0.400 rad/s (-100 % of the command) | -135.7 deg |
+| after the fix | +0.400 rad/s (100 %) | +135.8 deg |
+
+No recorded simulation result in this file or a README used a reverse arc
+(the robot's backward arcs of 2026-12-03 are not simulation). The arcs
+of `arc_probe.py`, `crab_timeline.py` and the sweeps' scored drive
+(`ekf_score.py`) are forward; the smoke and obstacle-map probes send no arc.
+
 ---
 
 ## Revert the xarm_ros2 pin once #180 merges
@@ -43,9 +422,11 @@ the centreline, 0.0538 m apart. Broken, they sit at -0.0269 / +0.0444 and
 `wheel_radius` is 0.100036 m, measured off the tyre in
 `ranger_mini_v3_cad.stl` and corroborated by AgileX's own `wheel_v3.dae`
 (node matrix 0.1003675). That is the **unloaded** radius: CAD does not
-sag. On the real platform each tyre carries roughly a quarter of ~100 kg
-and deflects, so the rolling radius under load is smaller by an amount
-nobody has measured.
+sag. On the real platform each tyre carries about 33 kg of the robot's
+~132 kg (estimated, not weighed: about 39-42 kg on each rear tyre and
+24-27 kg on each front one, since the centre of mass is about 6 cm aft of
+the middle) and deflects, so the rolling radius under load is smaller by
+an amount nobody has measured.
 
 Both simulators inherit the same optimism, because the tyre is a rigid
 collision sphere in each, so neither will ever reveal it.
@@ -71,10 +452,35 @@ which is what makes it immune to the sim-time trap in
 default) from the loaded figure, or expose it as a parameter if the
 payload varies enough to matter.
 
+## Fixed in simulation, to confirm on the robot: `base_footprint` under `world` and `odom`
+
+- **The fault.** The description welds `world -> base_footprint` by default (`fix_base_to_world`). Until this change, no real-robot launch file overrode that. With the base driver or the filter publishing `odom -> base_footprint`, the frame had two parents.
+- **What it did.** The moving parent wins in every listener, `world` drops out of the tree, and MoveIt's planning frame (`world`) was cut off. Its lidar obstacle map never built, and MoveIt planned through obstacles as if the space were free. Reproduced without hardware: every arrival order, a late listener, and after the odometry stopped.
+- **The fix.** The bring-up launch files weld the base only when nothing publishes its pose. With the base running, MoveIt plans in `odom` through a planar virtual joint (README, "Frames"). The two static `base_footprint -> base_link` publishers that duplicated the description's joint are gone.
+- **How it is checked.** `tools/frames/check_frames.py` checks every bring-up combination for one parent per frame. `tools/smoke_test/obstacle_map.sh` checks the obstacle map with the base driven in simulation.
+- **What it judges.** It checks the map at rest only, 2 s after the base stops, because arm motion is planned and executed only with the base at rest. While the base moves the map was not shown to be right: the worst count per run of stray cells off the obstacle ranged from 18 to 136 over six runs, all with `planning_frame:=odom`, far ground returns included. They are reported, not judged.
+- **Open, cause not established (1).** Ground returns 3 m or more away recorded 0.105–0.135 m high, piling up at rest (up to 117 cells). Not pitch: the measured pitch and roll explain 3–16 % of them.
+- **Open, cause not established (2).** While the base moved, stray cells other than those ground returns appeared in 5 of 16 legs and exceeded 50 in 2 (53 and 58); at rest they were 0 in every leg. Measured with `planning_frame:=odom`, in the last four of those six runs, four legs each: only those four recorded the far ground returns separately while driving. The 53 were a displaced copy of the obstacle (0.15–0.2 m off) in one snapshot, gone by the next; the others were not examined.
+- **On a robot, 2026-11-28** (this workspace at `ad0d807`): `robot.launch.py planning_frame:=base_footprint` with arm, base, both lidars and both cameras gave one frame tree rooted at `odom` (`odom -> base_footprint` at 50 Hz, then `base_link`), the description served with no `world` link, and a lookup from `world` failing because the frame does not exist; `tools/frames/check_frames.py` passed there. Nothing was planned, executed or driven. Still not done on a robot: any MoveIt motion with the base running, looking at the obstacle map, the map's rebuild time after a clear, the filter (`ekf_odom_imu`), anything with `planning_frame:=odom`.
+
+This is not the fault in the next entry. That one had `base_footprint` under `base_link`. Both show the same silence: tf2 replaces a parent without a warning.
+
+## Backlog: small faults in the checks' own output
+
+- **Smoke test readiness** (`tools/smoke_test/gazebo.sh`, `scenario`): `grep -q "$ready .*active"` also matches `inactive`. On 2026-12-04 a base run whose simulation never stepped printed "controllers active after 18 s" while no controller had been switched on. Match the state as a word (`" active"`).
+- **`tools/smoke_test/probe.py`** stops with `KeyError: 'js'` (line 242) when no joint state arrived at all, after printing its failures. The run still fails, with a traceback in place of a line.
+- **Obstacle-map check, T5 label** (`tools/smoke_test/obstacle_probe.py`). With no map at all (the welded control), T5 fails because there was no first map, but its line prints only the ratios, `[0.0, 0.0] (<= 0.1)`, beside FAIL. The line should say "no map".
+- **NumPy warning in the obstacle-map check** (`tools/smoke_test/octomap_cells.py`, `apply`): `RuntimeWarning: invalid value encountered in matmul`, in every run. It most likely comes from non-finite cloud points: the cloud is read with `skip_nans=True`, which does not drop infinities. Not confirmed. Drop non-finite points before transforming.
+- **`ranger_xarm_sensors` test `test_robot_includes_this_packages_camera_launch`** fails unless the workspace is built with `--symlink-install`. It compares the resolved camera launch path with the source tree, and a plain install copies the file. Also fails on `main`. Compare against the installed share directory instead, or skip without a symlink install.
+
 ## Resolved: the EKF heading fault was a two-parent TF tree
 
+*(Dated 2026-09-27: not re-measured, no longer describes `main`; see the
+note at the top.)*
+
 Kept because the failure mode is worth recognising, not because the bug
-is still open.
+is still open. (A different two-parent fault, `world` and `odom` over
+`base_footprint`, is the entry above.)
 
 `base_footprint` was enabled as a CHILD of `base_link`, while the EKF is
 configured with `base_link_frame: base_footprint` and `publish_tf: true`
@@ -117,6 +523,9 @@ measurement starts being fused, the target frame is the problem, not the
 sensor, the data or the filter.
 
 ## Resolved: what the EKF buys across the four gz surfaces
+
+*(Dated 2026-09-27: not re-measured, no longer describes `main`; see the
+note at the top.)*
 
 **Measured after the clock fix below**, all four worlds, five trials each
 from a teleported fixed start, `sensors:=true odom_tf:=false`, 0
@@ -184,7 +593,8 @@ Each estimator lives in its own world frame; teleporting the base to a fixed
 start zeroes ground truth but leaves the filter integrating from the heading
 it already held, so the two frames sit at an angle and a raw displacement
 difference scores that angle as error. `ekf_score.py` and `segprobe.py` now
-rotate the estimator displacement by the initial heading difference first. The
+rotate the estimator displacement by the initial heading difference first.
+*(`segprobe.py` is not in this repository any more.)* The
 flat-ground numbers were taken without a teleport, so they were never affected.
 
 ### `Detected jump back in time` on rough ground was not benign
@@ -194,6 +604,9 @@ the lagging clock described below: 160 of them on rough ground before
 the fix, none on any world after it.
 
 ## Resolved: the gz clock lagged simulation under load
+
+*(Dated 2026-09-27: not re-measured, no longer describes `main`; see the
+note at the top.)*
 
 **Repos:** both. **Fix:** `gz_clock_relay.py` replaces the stock clock
 bridge in `sim.launch.py`; `wheel_odometry.py` computes twist from wheel
@@ -253,6 +666,9 @@ edgeless variant. Eliminated as causes of the gz/Isaac gap: geometry and
 collider, Isaac wheel friction, Isaac timestep, PhysX contact offset.
 
 ## Diagnosed and fixed on rough ground: gz under-rotated in arcs because its wheel speed loop was too soft
+
+*(Dated 2026-09-27: not re-measured, no longer describes `main`; see the
+note at the top. The flat arc's 100 % below is 80 % on `main` today.)*
 
 **Probe:** `arc_probe.py` drives 6 s straight onto the terrain, then holds
 the scored arc (vx 0.30 m/s, wz 0.40 rad/s) and logs, per corner, target
@@ -347,6 +763,8 @@ rough-ground gap was the drive.**
 
 ### Why the default stays effort: transition scrub
 
+*(Superseded: `sim.launch.py`'s `wheel_drive` now defaults to `velocity`.)*
+
 The velocity drive regresses elsewhere. On flat ground wheel odometry
 carries a constant +1.33 deg heading error in every trial. Per segment,
 heading being frame-free:
@@ -384,7 +802,7 @@ error per segment:
 | --- | --- | --- | --- |
 | none | -0.61 | +2.03 | +1.33 |
 | power 1 (plain cosine) | -0.60 | +0.79 | +0.14 |
-| power 3 (default) | -0.59 | +0.11 | -0.53 |
+| power 3 (default then; now 10) | -0.59 | +0.11 | -0.53 |
 
 The gate removes the crab scrub. Power 1's small total is partly
 cancellation between the arc and the crab; per segment, power 3 is
@@ -441,7 +859,9 @@ gate power 3, and scores match the gated sweep (rough ground
 
 **Isaac keeps the gate off** (`steer_gate_power: 0.0` in
 `ranger_xarm_isaac/launch/control.launch.py`), now on measurement rather
-than caution; see the next section.
+than caution; see the next section. *(Superseded: `control.launch.py` no
+longer passes `steer_gate_power`, so Isaac uses the controller's default,
+10.)*
 
 ### The gate in Isaac: better motion, worse scores, and why
 
@@ -466,6 +886,10 @@ Rough ground, paired from identical starts in fresh sessions: gate off
 pairs can resolve.
 
 ## Found: the crab yaw is wheel slip during the knuckle sweep, caused by the 4WIS controller
+
+*(Dated 2026-09-27: not re-measured, no longer describes `main`; see the
+note at the top. The power-10 sweep's 0.13 % on `empty_ground` below is
+0.24 % on `main` today.)*
 
 It is not an odometry-model error. Driving the steer and wheel
 controllers directly (`crab_probe.py`), wheel odometry is exact: a
@@ -731,15 +1155,20 @@ declared as a double. It now uses dynamic typing and accepts either.
 A Gazebo server survived teardown for hours and served a second
 `/controller_manager` from its in-process `gz_ros2_control` -- find gz
 with `pgrep -f "gz sim"`, since its process name is `ruby`. Stale Fast DDS
-segments in `/dev/shm` compound it. `run_surface_sweep.sh` now does both
-between worlds, and matches processes by full executable path: its
-earlier bare patterns (`gz sim`, `sim.launch.py`) also matched whatever
-shell invoked it, and killed the caller mid-sweep. `grep` is unreliable on USD crate files. The earlier
+segments in `/dev/shm` compound it. `run_surface_sweep.sh` starts each
+launch in a process group of its own and tears down only those two groups
+(interrupt, 20 s, then kill), and reports how many of their processes are
+left. It no longer kills by name across the machine or deletes
+shared-memory files, since both reach processes it did not start: its
+earlier name patterns once killed the shell that invoked it mid-sweep. `grep` is unreliable on USD crate files. The earlier
 5-8x vertical-acceleration comparison was confounded by mismatched IMU
 rates. The per-segment "truth vx/vy" decomposition assumed world-frame
 ground-truth twist, which is unverified for either simulator.
 
 ## Added: KISS-ICP lidar odometry in the EKF (`lidar_odometry:=true`, off by default)
+
+*(Dated 2026-09-27: not re-measured, no longer describes `main`; see the
+note at the top.)*
 
 KISS-ICP runs on the Ouster cloud, `lidar_odometry_relay.py` re-anchors its
 pose into the EKF's odom frame, and the EKF fuses x, y and yaw as absolute
@@ -840,6 +1269,12 @@ sensor rate, check the Ouster's `t` field reaches KISS-ICP (deskew), and
 that a raised arm does not enter the 0.8 m `lidar_min_range`.
 
 ## Added: outdoor rough terrain (`outdoor_terrain.sdf`, Isaac `--terrain`)
+
+*(Isaac's `--terrain` and `--room` options are no longer in
+`ranger_xarm_isaac`; the gz worlds below remain.)*
+
+*(Dated 2026-09-27: not re-measured, no longer describes `main`; see the
+note at the top.)*
 
 The bump worlds sit on a lattice, and the wheels (y = +/-0.185 m) run
 between its rows (y = 0, +/-0.55 m, each +/-0.08 m wide). On the scored

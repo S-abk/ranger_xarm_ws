@@ -9,6 +9,9 @@
 # starting point first. grasp: as arm, but picks a block off a table
 # (grasp_scene.usda), judged by the contact reports.
 #
+# ISAAC_ARGS as for isaac.sh, e.g. ISAAC_ARGS="--gpu 1 --restrict-cuda". The
+# contacts port always follows the ROS domain here.
+#
 # Needs what isaac.sh needs. Isolation, logs and exit status are the same.
 
 HERE=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
@@ -25,6 +28,14 @@ case "${1:-all}" in
   *) echo "usage: $0 [arm|base|grasp]"; exit 2;;
 esac
 
+DAEMON_WAS_UP=
+ros2 daemon status 2>/dev/null | grep -q "is running" && DAEMON_WAS_UP=1
+# Split on spaces into arguments, without file-name expansion.
+read -r -a ISAAC_ARGV <<< "$ISAAC_ARGS"
+CONV_GPU=$(python3 -I "$P/lib/ranger_xarm_isaac/isaac_settings.py" converter-gpu-args "${ISAAC_ARGV[@]}") \
+    || { echo "FAIL  ISAAC_ARGS refused (see above)"; exit 2; }
+read -r -a CONV_GPU_ARGV <<< "$CONV_GPU"
+
 GROUPS_UP=()
 stop() {
   for g in "${GROUPS_UP[@]}"; do kill -INT -- -"$g" 2>/dev/null; done
@@ -37,7 +48,7 @@ stop() {
   for g in "${GROUPS_UP[@]}"; do kill -9 -- -"$g" 2>/dev/null; done
   GROUPS_UP=()
 }
-trap 'stop; ros2 daemon stop >/dev/null 2>&1' EXIT
+trap 'stop; [ -n "$DAEMON_WAS_UP" ] || ros2 daemon stop >/dev/null 2>&1' EXIT
 fail_setup() { echo "FAIL  $1; tail of $2:"; tail -20 "$2"; echo "isaac moveit smoke test FAILED"; exit 2; }
 # start LOG CMD...: run CMD in a process group of its own, so stop reaches its children
 start() { local log=$1; shift; setsid "$@" > "$log" 2>&1 & GROUPS_UP+=($!); }
@@ -50,13 +61,13 @@ run_scenario() {
   mkdir -p "$log"
 
   echo "=== $name: generating the USD"
-  "$ISAACSIM_PYTHON_EXE" "$P/lib/ranger_xarm_isaac/urdf_to_usd.py" --force \
+  "$ISAACSIM_PYTHON_EXE" "$P/lib/ranger_xarm_isaac/urdf_to_usd.py" "${CONV_GPU_ARGV[@]}" --force \
       --output "$log/usd/ranger_xarm.usd" "${xacro[@]}" > "$log/urdf_to_usd.log" 2>&1 \
       && [ -f "$log/usd/ranger_xarm.usd" ] || fail_setup "USD generation" "$log/urdf_to_usd.log"
 
   echo "=== $name: isaac_bringup.py --headless --no-sensors"
   start "$log/isaac.log" "$ISAACSIM_PYTHON_EXE" "$P/lib/ranger_xarm_isaac/isaac_bringup.py" \
-      --headless --no-sensors --usd "$log/usd/ranger_xarm.usd" "${scene[@]}"
+      --headless --no-sensors --usd "$log/usd/ranger_xarm.usd" "${scene[@]}" --contacts-port domain "${ISAAC_ARGV[@]}"
   up=
   for _ in $(seq 1 150); do
     timeout 5 ros2 topic echo --once /clock > /dev/null 2>&1 && { up=1; break; }
@@ -66,7 +77,7 @@ run_scenario() {
   [ -n "$up" ] || fail_setup "Isaac never published /clock" "$log/isaac.log"
 
   echo "=== $name: control.launch.py and moveit.launch.py drive_base:=$drive"
-  start "$log/control.log" ros2 launch ranger_xarm_isaac control.launch.py drive_base:=$drive
+  start "$log/control.log" ros2 launch ranger_xarm_isaac control.launch.py drive_base:=$drive contacts_port:=domain
   # Controllers spawn one after another; wait for the last.
   local last=xarm_xarm_gripper_traj_controller
   [ $drive = true ] && last=ranger_wheel_controller

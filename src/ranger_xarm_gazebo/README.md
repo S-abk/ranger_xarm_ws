@@ -11,7 +11,8 @@ ros2 launch ranger_xarm_gazebo sim.launch.py world:=/abs/path/to/your.sdf
 ## How it hooks up
 
 `ranger_xarm_description` carries **one** URDF, used by both simulation and
-hardware. Simulation flips three xacro arguments and changes nothing else:
+hardware. Simulation flips three xacro arguments to change the control
+backend:
 
 | Argument | Hardware | Simulation |
 | --- | --- | --- |
@@ -20,7 +21,10 @@ hardware. Simulation flips three xacro arguments and changes nothing else:
 | `xarm_ros2_control_params` | *(empty)* | generated controller yaml |
 
 All three default to the hardware values, so nothing changes for the real
-robot unless a launch file asks. Keeping one description is the point: a
+robot unless a launch file asks. Depending on its own arguments,
+`sim.launch.py` also sets `add_gripper`, `use_wheels`, `fix_base_to_world`,
+`gz_sensors` and `wheels_command_interface`, which switch optional parts of
+the same model on or off. Keeping one description is the point: a
 separate simulation URDF drifts, and the drift is invisible until a plan that
 worked in simulation collides on the robot.
 
@@ -72,15 +76,26 @@ simulators are interchangeable too.
 Ouster OS0     /ouster/points                       os_lidar
                /ouster/imu                          os_imu
 RPLIDAR A1M8   /scan                                laser_frame
-RealSense      /camera/d435/color/image_raw         d435_color_optical_frame
-               /camera/d435/depth/image_rect_raw    d435_depth_optical_frame
-               /camera/d435/color/camera_info
+Gantry D455    /camera/gantry_d455/color/image_raw       gantry_d455_color_optical_frame
+               /camera/gantry_d455/depth/image_rect_raw  gantry_d455_depth_optical_frame
+               /camera/gantry_d455/color/camera_info
+Wrist D435     /camera/wrist_d435/color/image_raw        wrist_d435_color_optical_frame
+               /camera/wrist_d435/depth/image_rect_raw   wrist_d435_depth_optical_frame
+               /camera/wrist_d435/color/camera_info
 ```
+
+The gantry D455 (`gantry_d455_link`, 90 deg HFOV, near 0.18 m) is fixed to
+`base_link`. The wrist D435 (`wrist_d435_link`, 69 deg HFOV, near 0.105 m) is
+fixed to the xArm flange link (gz lumps it into `xarm_link6`) and moves with joint 6; it exists only with
+`add_gripper:=true`, because it sits on the plate between the flange and the
+gripper. Both are 848x480 and 30 Hz, far clip 10 m. gz derives the vertical
+FOV from HFOV and the aspect ratio, so the D455 renders V58.6 rather than the
+datasheet V65 (which belongs to its 16:10 mode).
 
 The sensor-internal frames are deliberately **not** links in the URDF. On
 hardware the drivers own them, publishing from the sensor's own metadata and
-calibration, which is why `d435_mount_link` is in the description and
-nothing below it is. Putting them in the URDF would collide with the
+calibration, which is why the `*_mount_link` frames are in the description and
+nothing below them is. Putting them in the URDF would collide with the
 driver's transforms the moment a real sensor is plugged in, so gz names them
 with `<gz_frame_id>` and the launch publishes the transforms instead.
 
@@ -103,9 +118,9 @@ Ouster height above floor          1.513 m vs 1.509 predicted, 4 mm
 ```
 
 BoxB is correct rather than missing: the A1M8 sits on the front deck and the
-platform's own superstructure blocks the rear-left. The positions match
-`ranger_xarm_isaac`'s obstacle flag exactly, so the same predictions apply to
-both and a disagreement between them is a real disagreement.
+platform's own superstructure blocks the rear-left. `ranger_xarm_isaac` has
+no copy of this world at present, so these predictions are checked in gz
+only.
 
 ### Where gz and Isaac differ
 
@@ -138,6 +153,13 @@ corners (the inverse of the controller's IK). Wheel travel is differenced
 from POSITION rather than read from the simulator's velocity estimate,
 because a real encoder counts, and counting is what makes odometry drift
 the way real odometry drifts.
+
+The figures in this section, its subsections included, were measured by
+2026-09-27.
+That was before the controller's steering modes (2026-09-28), the mass
+correction (2026-11-28) and the arc setting `arc_steering_inner_angle`
+(2026-12-04). They were not re-measured. They show how the comparisons
+come out; today's figures are in `docs/TODO.md`.
 
 ```
                 gz            Isaac
@@ -191,8 +213,8 @@ start runs between them; on the scored drive a wheel was on a bump for a
 quarter of the distance. `outdoor_terrain.sdf` is the realistic
 alternative: a Blender-built mesh from scanned ground and scanned stones
 (`models/outdoor_terrain`, `scripts/make_outdoor_terrain.py`), undulating
-everywhere, with no pattern to drive around, and the same mesh is Isaac's
-`--terrain`. `outdoor_terrain_room.sdf` adds walls for lidar odometry.
+everywhere, with no pattern to drive around. (Isaac has no terrain option at
+present.) `outdoor_terrain_room.sdf` adds walls for lidar odometry.
 
 **Error is not the same as drift.** The gz numbers above are from the
 empty world. The same legs run in `sensor_test.sdf` gave 1.94% and +2.29
@@ -229,10 +251,23 @@ verdict has been reached.
 It does not start MoveIt. Bring the simulation up first, confirm the
 controllers are active, then launch planning separately — when they start
 together, a controller that failed to spawn looks exactly like a planning
-failure.
+failure:
+
+```bash
+ros2 launch ranger_xarm_isaac moveit.launch.py start_rviz:=true
+# with sim.launch.py drive_base:=true, match it (MoveIt then plans in odom):
+ros2 launch ranger_xarm_isaac moveit.launch.py drive_base:=true start_rviz:=true
+```
+
+Despite the package, nothing in that launch is Isaac-specific: it starts
+`move_group` only, on sim time, with the `xarm_`-prefixed controller map
+that this simulation's controllers also use. `ranger_xarm_moveit_config`'s
+`planning_demo.launch.py` is not a partner for a simulator: it runs on wall
+time with trajectory execution disabled.
 
 It does not give you real perception. `sensors:=true` simulates the Ouster,
-the D435 and the RPLIDAR (see below), but the returns are ideal geometry.
+the D455, the D435 and the RPLIDAR (see below), but the returns are ideal
+geometry, apart from 1 cm of Gaussian range noise on the Ouster.
 They do not have the return statistics of the physical sensors — grazing
 incidence dropouts, retroreflector blooming, dust, sunlight on the depth
 pair. A perception stack that works here has been shown to work against

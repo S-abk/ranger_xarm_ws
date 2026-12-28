@@ -180,8 +180,13 @@ def arm_now():
     return [joints[name] for name in ARM]
 
 
-def move_arm(name, target):
-    result, code = plan_and_execute('xarm6', joint_goal(dict(zip(ARM, target))))
+def move_arm(name, target, tries=1):
+    for n in range(1, tries + 1):
+        result, code = plan_and_execute('xarm6', joint_goal(dict(zip(ARM, target))))
+        if code != MoveItErrorCodes.INVALID_MOTION_PLAN:
+            break
+        # Planned, but clipping something: MoveIt refused to execute it.
+        print(f'      {name}: plan {n} of {tries} rejected', flush=True)
     spin(0.7)
     error = max(abs(a - b) for a, b in zip(arm_now(), target))
     check(name, code == OK and error < 0.02,
@@ -342,7 +347,7 @@ direct = [collides([b + (a - b) * k / 12 for a, b in zip(POSE_A, POSE_B)]) for k
 check('box is on the direct path', any(direct) and not direct[0] and not direct[-1],
       f'{sum(direct)} of {len(direct)} points collide')
 
-result = move_arm('around the box to A', POSE_A)
+result = move_arm('around the box to A', POSE_A, tries=2)
 if result is not None:
     path = result.planned_trajectory.joint_trajectory
     order = [path.joint_names.index(j) for j in ARM] if path.points else []

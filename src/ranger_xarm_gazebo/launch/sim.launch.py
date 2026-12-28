@@ -8,11 +8,19 @@ for hardware too, and there is no second description to drift.
 
     ros2 launch ranger_xarm_gazebo sim.launch.py
     ros2 launch ranger_xarm_gazebo sim.launch.py headless:=true
+    ros2 launch ranger_xarm_gazebo sim.launch.py sensors:=true gpu:=nvidia
     ros2 launch ranger_xarm_gazebo sim.launch.py world:=/abs/path/to/your.sdf
 
-This brings up joint control only. It does not start MoveIt: pair it with
-ranger_xarm_moveit_config's planning launch once the controllers are up, so
-the two can be debugged separately.
+This brings up joint control only. It does not start MoveIt: once the
+controllers are up, start move_group separately, so the two can be debugged
+separately:
+
+    ros2 launch ranger_xarm_isaac moveit.launch.py
+
+That launch is not Isaac-specific. It starts move_group only, on sim time,
+with the xarm_-prefixed controller map this simulation also uses.
+ranger_xarm_moveit_config's planning_demo.launch.py is not a partner for
+this: it runs on wall time with execution disabled.
 """
 import os
 
@@ -53,8 +61,30 @@ def launch_setup(context, *args, **kwargs):
     sensors = LaunchConfiguration('sensors').perform(context).lower() in ('true', '1', 'yes')
     odom_tf = LaunchConfiguration('odom_tf').perform(context).lower() in ('true', '1', 'yes')
     wheel_drive = LaunchConfiguration('wheel_drive').perform(context).lower()
+    gpu = LaunchConfiguration('gpu').perform(context).lower()
+    if gpu not in ('default', 'nvidia'):
+        raise ValueError(f"gpu must be default or nvidia, got {gpu}")
+    render_env = []
+    if gpu == 'nvidia':
+        # NVIDIA PRIME render offload for gz's GUI (GLX) and its rendering
+        # sensors (EGL, also headless). On a hybrid-graphics machine the
+        # default device is often the integrated GPU, which also draws the
+        # desktop: with the cameras on, gz then falls to a fraction of real
+        # time and delivers clock and joint states in bursts.
+        egl_vendor = '/usr/share/glvnd/egl_vendor.d/10_nvidia.json'
+        if not os.path.exists(egl_vendor):
+            raise RuntimeError(f'gpu:=nvidia, but {egl_vendor} is missing: '
+                               'is the NVIDIA driver (libnvidia-gl) installed?')
+        render_env = [
+            SetEnvironmentVariable('__NV_PRIME_RENDER_OFFLOAD', '1'),
+            SetEnvironmentVariable('__GLX_VENDOR_LIBRARY_NAME', 'nvidia'),
+            SetEnvironmentVariable('__EGL_VENDOR_LIBRARY_FILENAMES', egl_vendor),
+        ]
     if wheel_drive not in ('effort', 'velocity'):
         raise ValueError(f"wheel_drive must be effort or velocity, got {wheel_drive}")
+    arc_inner = LaunchConfiguration('arc_steering_inner_angle').perform(context).lower()
+    if arc_inner not in ('true', 'false'):
+        raise ValueError(f"arc_steering_inner_angle must be true or false, got {arc_inner}")
     prefix = 'xarm_'
 
     # The upstream controller config is written for a bare arm. This rewrites
@@ -248,7 +278,8 @@ def launch_setup(context, *args, **kwargs):
     kinematics = Node(
         package='ranger_xarm_gazebo', executable='ranger_4wis_controller.py',
         output='screen',
-        parameters=[{'use_sim_time': True, 'command_mode': wheel_drive}],
+        parameters=[{'use_sim_time': True, 'command_mode': wheel_drive,
+                     'arc_steering_inner_angle': arc_inner == 'true'}],
     )
     # Dead reckoning from the wheel encoders. Ground truth comes from the
     # OdometryPublisher plugin in the description and lands on
@@ -267,6 +298,11 @@ def launch_setup(context, *args, **kwargs):
     # rgbd_camera derives image/depth_image/camera_info from one <topic>
     # and the RealSense driver's layout is not derivable from it.
     sensor_nodes = []
+    # The wrist D435 is mounted on the xArm flange plate, which only
+    # exists with the gripper; the URDF has no wrist camera without it.
+    cameras = ['gantry_d455']
+    if add_gripper.lower() in ('true', '1', 'yes'):
+        cameras.append('wrist_d435')
     if sensors:
         sensor_nodes.append(Node(
             package='ros_gz_bridge', executable='parameter_bridge',
@@ -278,21 +314,27 @@ def launch_setup(context, *args, **kwargs):
                 # its unused /scan/points cloud is left unbridged.
                 '/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
                 '/ouster/imu@sensor_msgs/msg/Imu[gz.msgs.IMU',
-                '/camera/d435/image@sensor_msgs/msg/Image[gz.msgs.Image',
-                '/camera/d435/depth_image@sensor_msgs/msg/Image[gz.msgs.Image',
-                '/camera/d435/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo',
+            ] + [
+                f'/camera/{cam}/{topic}@sensor_msgs/msg/{msg}[gz.msgs.{msg}'
+                for cam in cameras
+                for topic, msg in (('image', 'Image'), ('depth_image', 'Image'),
+                                   ('camera_info', 'CameraInfo'))
             ],
             remappings=[
-                ('/camera/d435/image', '/camera/d435/color/image_raw'),
-                ('/camera/d435/depth_image', '/camera/d435/depth/image_rect_raw'),
-                ('/camera/d435/camera_info', '/camera/d435/color/camera_info'),
+                (f'/camera/{cam}/{gz_name}', f'/camera/{cam}/{ros_name}')
+                for cam in cameras
+                for gz_name, ros_name in (
+                    ('image', 'color/image_raw'),
+                    ('depth_image', 'depth/image_rect_raw'),
+                    ('camera_info', 'color/camera_info'))
             ],
         ))
 
         # The frames the sensors publish INTO. These are not URDF links
         # on purpose: on hardware the drivers own them, publishing them
         # from the sensor's own metadata and calibration, which is why
-        # d435_mount_link is in the description and nothing below it is.
+        # the *_mount_link frames are in the description and nothing
+        # below them is.
         # In simulation nobody else will, so the sim does it, exactly as
         # the driver would. ranger_xarm_isaac does the same thing through
         # a ROS2PublishTransformTree node.
@@ -314,13 +356,17 @@ def launch_setup(context, *args, **kwargs):
                       ('0', '0', '0.03618'), ('0', '0', '3.14159265')),
             static_tf('os_imu_tf', 'os_sensor', 'os_imu',
                       ('0', '0', '0'), ('0', '0', '0')),
-            # ROS optical frames are +Z forward, +Y down, where the link
-            # is +X forward, +Z up. This is that rotation, and it is the
-            # same one every camera driver publishes.
-            static_tf('d435_color_tf', 'd435_link', 'd435_color_optical_frame',
-                      ('0', '0', '0'), ('-1.5707963', '0', '-1.5707963')),
-            static_tf('d435_depth_tf', 'd435_link', 'd435_depth_optical_frame',
-                      ('0', '0', '0'), ('-1.5707963', '0', '-1.5707963')),
+        ]
+        # ROS optical frames are +Z forward, +Y down, where the link is
+        # +X forward, +Z up. This is that rotation, and it is the same one
+        # every camera driver publishes. One pair per camera, and these are
+        # the only publishers of those frames in this sim (the URDF has no
+        # optical links, and gz only names the frame in its message header).
+        sensor_nodes += [
+            static_tf(f'{cam}_{kind}_tf', f'{cam}_link',
+                      f'{cam}_{kind}_optical_frame',
+                      ('0', '0', '0'), ('-1.5707963', '0', '-1.5707963'))
+            for cam in cameras for kind in ('color', 'depth')
         ]
 
     rviz = Node(
@@ -344,7 +390,7 @@ def launch_setup(context, *args, **kwargs):
     # existing yet.
     base_nodes = [kinematics, odometry] if drive_base else []
 
-    return [
+    return render_env + [
         gz, rsp, clock_bridge, spawn,
         # Controllers are claimed only once the model exists in gz: the
         # controller_manager the spawners talk to is created by the plugin
@@ -412,6 +458,12 @@ def generate_launch_description():
                               description='Absolute path to a gz world file.'),
         DeclareLaunchArgument('headless', default_value='false',
                               description='Run gz without its GUI.'),
+        DeclareLaunchArgument(
+            'gpu', default_value='default',
+            description='Where gz renders its GUI and rendering sensors: '
+                        'default (the system default device) or nvidia '
+                        '(NVIDIA PRIME render offload, for hybrid-graphics '
+                        'machines whose default is the integrated GPU).'),
         DeclareLaunchArgument('add_gripper', default_value='true',
                               description='Include the xArm gripper.'),
         DeclareLaunchArgument('start_rviz', default_value='false'),
@@ -438,6 +490,16 @@ def generate_launch_description():
                         'wheel speeds on rough ground, where the base turned '
                         '59 % of a commanded arc, but slightly better on '
                         'low_friction. See docs/TODO.md.'),
+        DeclareLaunchArgument(
+            'arc_steering_inner_angle', default_value='true',
+            description='The steering value the simulated driver sends for '
+                        'an arc, as the base driver\'s parameter of the same '
+                        'name. true (default): the inner wheels\' angle, so '
+                        'the base turns about the commanded radius (0.542 m '
+                        'for a radius from 0.4764 m, below which it spins, '
+                        'to 0.542 m: the driver\'s clamp). false: the '
+                        'central angle, as the driver did before, so the base '
+                        'turns about the radius plus half the track.'),
         DeclareLaunchArgument(
             'drive_base', default_value='false',
             description='Add the 4WIS wheels and drive the base from '

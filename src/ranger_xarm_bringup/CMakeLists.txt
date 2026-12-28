@@ -23,4 +23,12 @@ install(FILES README.md
   DESTINATION share/${PROJECT_NAME}
 )
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  # The base driver's parameters from ranger_driver.launch.py and base_bringup.launch.py,
+  # evaluated by walking the launch descriptions; starts nothing.
+  ament_add_pytest_test(test_driver_launch test/test_driver_launch.py
+    TIMEOUT 60)
+endif()
+
 ament_package()

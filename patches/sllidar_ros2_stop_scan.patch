@@ -1,0 +1,32 @@
+The change that the RPLIDAR driver (sllidar_ros2) carries on the robot.
+
+Upstream: https://github.com/Slamtec/sllidar_ros2 at
+34300099fadfc772965962dec837bf436706188f, the commit pinned in
+ranger_xarm_hardware.repos. Found uncommitted in the robot's driver
+workspace on 2026-11-28; the robot runs with it.
+
+In the stop_motor service, it stops scanning before it stops the motor,
+and logs a warning instead of a debug line. Why it was made is not
+recorded.
+
+Apply it after importing the drivers (README, "Hardware dependencies"):
+  git -C <workspace>/src/sllidar_ros2 apply <absolute path to this file>
+git ignores these lines; the patch starts at "diff --git".
+
+diff --git a/src/sllidar_node.cpp b/src/sllidar_node.cpp
+index 5abfd0f..eb8d9ec 100644
+--- a/src/sllidar_node.cpp
++++ b/src/sllidar_node.cpp
+@@ -159,8 +159,11 @@ class SLlidarNode : public rclcpp::Node
+         if(!drv)
+             return false;
+ 
+-        RCLCPP_DEBUG(this->get_logger(),"Stop motor");
++        RCLCPP_WARN(this->get_logger(), "Stopping scan and motor for recovery");
++
++        drv->stop();
+         drv->setMotorSpeed(0);
++
+         return true;
+     }
+ 

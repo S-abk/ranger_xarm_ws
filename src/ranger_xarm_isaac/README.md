@@ -53,8 +53,10 @@ $ISAACSIM_PYTHON_EXE $P/lib/ranger_xarm_isaac/isaac_bringup.py --stream   # plus
 WebRTC (`omni.kit.livestream.app` in Isaac Sim 6.3; the extension name
 is version specific). Connect with NVIDIA's *Isaac Sim WebRTC Streaming
 Client* (the release that matches 6.3) to `ISAACSIM_STREAM_ADDRESS`. It needs
-TCP 49100 (signalling) and UDP 47998 (video) to reach the remote machine.
-There is no authentication, so keep it on the VPN.
+TCP 49100 (signalling, `--livestream-port`) and UDP 47998 (video,
+`--livestream-media-port`) to reach the remote machine. There is no
+authentication, so keep it on the VPN. If either port is already taken, the
+bring-up ends with a message naming it.
 
 Keep the ROS graph on the remote machine (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`
 there): the raw sensor streams (the Ouster cloud, the RealSense colour and depth images)
@@ -62,12 +64,152 @@ come to roughly 95 MB/s, far more than a VPN carries well. RViz is better
 run on the remote machine too, behind a remote desktop, than fed over the
 tunnel.
 
-## One GPU
+## On a machine shared with other people
 
-Both Isaac scripts run on a single GPU, `$ISAACSIM_GPU` (default 0), and hide
-the others: left alone Isaac renders on every GPU in the machine and reserves
-memory on all of them. Pick a free one with `nvidia-smi`, then e.g.
-`export ISAACSIM_GPU=2`.
+Started as above, neither the converter nor the bring-up is confined to anything: Isaac Sim uses
+every GPU of the machine (unless told otherwise, SimulationApp turns
+multi-GPU on and puts physics on CUDA device 0), the stream takes its fixed
+ports, and the contacts go to UDP 47811. On a machine with several GPUs that
+other people use too, these settings keep it to your share. All of them are
+off by default; without them nothing changes.
+
+The form for a shared machine is `--gpu N --restrict-cuda`, the two
+together, on one GPU N. Nothing here needs more than one GPU per person.
+Seen once on one machine: two stacks of one account started at the same
+moment both stopped making progress while generating their USDs, so start
+a second stack only after the first is up.
+
+```bash
+nvidia-smi --query-gpu=index,pci.bus_id,memory.used --format=csv   # pick a free GPU: N
+# In every shell below, besides the workspace and the shared-memory profile:
+export ROS_DOMAIN_ID=<a domain nobody else on the machine uses>
+export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+
+$ISAACSIM_PYTHON_EXE $P/lib/ranger_xarm_isaac/urdf_to_usd.py --gpu N --restrict-cuda \
+    --force --output $USD use_wheels:=true fix_base_to_world:=false wheels_command_interface:=velocity
+$ISAACSIM_PYTHON_EXE $P/lib/ranger_xarm_isaac/isaac_bringup.py --headless --usd $USD \
+    --gpu N --restrict-cuda --contacts-port domain --real-time-factor 0.5
+ros2 launch ranger_xarm_isaac control.launch.py drive_base:=true contacts_port:=domain
+```
+
+The USD converter starts the simulator application too, so it takes the same
+GPU settings as the bring-up (`--gpu`, `--restrict-cuda`, `--gpu-render`,
+`--gpu-physics`), before or after its `name:=value` arguments but not between
+them. The Isaac smoke test and the MoveIt test pass the GPU settings in
+`ISAAC_ARGS` on to their converter themselves.
+
+Given any of these settings, the bring-up prints one line, `told to use: ...`,
+with the GPU indices it passed, the CUDA variables it set, the domain, the
+ports and the pace. The converter prints `urdf_to_usd told to use: ...` with
+the GPU part.
+
+**Memory.** Measured on one machine (a laptop, Isaac Sim 5.1, the Isaac smoke
+test with every sensor on): the processes of one stack together peaked at
+10.3 GiB in the earliest of three runs in one session and at 4.4 and 4.5 GiB
+in the two after it (the difference is not explained); an attempt under an
+8 GB limit before them was stopped by that limit while the simulator was
+still starting. Allow well over 8 GB per person.
+
+**The GPU.** `--gpu N`, with N as `nvidia-smi` numbers the GPUs, passes Isaac
+Sim's `active_gpu` and `physics_gpu` as N, `multi_gpu` false and
+`max_gpu_count` 1, and sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` so that CUDA
+numbers the GPUs as `nvidia-smi` does (its own default order is fastest
+first). CUDA may still open a context on every other GPU. `--restrict-cuda`
+also sets `CUDA_VISIBLE_DEVICES=N` before the simulator starts, so that CUDA
+sees GPU N only. CUDA then calls it device 0, so physics is given 0, while
+rendering is still given N, on the reading that Isaac Sim numbers its render
+GPU (`/renderer/activeGpu`, see its installation FAQ) as `nvidia-smi` does
+and not as CUDA does. That holds on Isaac Sim 6.3.0: with GPU 2 of three,
+every process stayed on GPU 2. If the check below
+shows the load elsewhere, `--gpu-render` and `--gpu-physics` set the two
+indices directly. Even with the restriction, a small graphics allocation
+may remain on the other GPUs (seen below). The bring-up refuses `--gpu` when
+`CUDA_VISIBLE_DEVICES` or `CUDA_DEVICE_ORDER` is already set to something
+else.
+
+**Checking that it held.** While it runs, with `PID` the process ID of the
+simulator's Python. That is not the PID of `python.sh`, which starts Python
+as a child: with the wrong one the check below prints nothing, which looks
+like success.
+
+```bash
+pgrep -u "$USER" -a -f isaac_bringup.py   # two lines: python.sh, and its child .../kit/python/bin/python3
+PID=<the python3 one>
+nvidia-smi --query-compute-apps=pid,gpu_bus_id,used_memory --format=csv,noheader | grep "^$PID,"
+nvidia-smi | grep "$PID"     # the process table, graphics (type G) use included
+```
+
+The first should print one line, with GPU N's bus ID; a line with any other
+bus ID is a GPU it should not be using. If the check shows the simulator on
+any other GPU, stop it at once (Ctrl-C in its shell) before you try again.
+
+**Seen on one machine with three GPUs** (2026-11-30, `--gpu 0
+--restrict-cuda`): the converter, the bring-up and the Isaac smoke test
+kept every compute entry on GPU 0; a graphics-only entry of 6 MiB remained
+on one of the two other GPUs. The simulator's own start-up table still
+listed every GPU, in `nvidia-smi`'s order by bus ID, and marked only the
+chosen one active. The smoke test passed 16 of 16 with discovery limited to
+the local host and the large shared-memory profile. That was Isaac Sim 5.1.
+
+A start that is killed (by a memory limit, say) can leave files of its own
+behind: `/dev/shm/carb-RStringInternals-<PID>` and
+`/dev/shm/sem.carb-RStringInternals-<PID>`, named by the killed process's ID,
+and an empty `/tmp/carb.<random>` directory. They belong to the account that
+started it, which should remove them.
+
+**The ROS domain.** Isaac's ROS bridge and the ROS side both take the
+domain from `ROS_DOMAIN_ID` in their shell, so export the same one in every
+shell. Discovery stays limited to this machine. If nodes in your own domain
+do not find each other with the large shared-memory profile, do not widen
+discovery to the network: Fast DDS keeps shared-memory files in `/dev/shm`
+that all accounts share (`ls -l /dev/shm | grep fastrtps`), which is one
+place to look, not an established cause.
+
+**The contacts port.** The contacts reach the relay over UDP on this
+machine, so two stacks on one machine need two ports. `--contacts-port domain`
+for the bring-up and `contacts_port:=domain` for `control.launch.py` both give
+47811 + `ROS_DOMAIN_ID` (domains 0 to 101; above that, give a number to
+both). With no `ROS_DOMAIN_ID` set, ROS uses domain 0, and `domain` gives
+47811, the same port as the default, which separates nothing. The relay
+exits with a message naming the port if it is taken.
+
+**The stream.** It has no authentication: anyone who can reach its ports
+sees the viewport and can work the UI, and on a shared machine that
+includes everyone else on it. Its ports are `--livestream-port` (TCP,
+signalling, default 49100) and `--livestream-media-port` (UDP, video, default
+47998). Two people streaming at once need different ports. Both are tried
+before the simulator starts, and one that is taken ends the bring-up with a
+message naming it: left alone, the stream extension would move to the next
+free port without saying so. Checked on 6.3.0 without a client: only that the
+signalling port listens. (The HTTP service of 5.1's stream extension is gone,
+and `--livestream-http-port` with it.)
+
+**Other ports.** Seen on one machine, with and without these settings:
+besides its ROS 2 ports, the simulator binds UDP 7000 (in some runs 7002 as
+well) on all interfaces. What opens them, and whether two stacks on one
+machine clash on them, is not yet known.
+
+**Pacing.** Without `--real-time-factor` the simulator runs as fast as it
+can, so how much simulated time passes per second, and with it how many
+control cycles fit in a simulated second, depends on the machine and on how
+busy it is. `--real-time-factor F` sleeps after each step so that simulated
+time never gets ahead of F times real time; pick F below what the machine
+manages running free. Every 10 s it prints the fraction achieved over those
+10 s and the running totals:
+
+    pace: target 0.50, achieved 0.50 over the last 10.0 s; since start 0.50 over 120.0 s, lag drops 0 (0.00 s dropped) in all
+
+so the last such line is the summary when the simulator is stopped by a
+signal (Ctrl-C, or the smoke test stopping it). A `pace total` line follows
+only when the simulator closes normally. When the loop falls behind by up
+to `--lag-budget` seconds (default 1), it makes the lag up by running
+unpaced; a lag that grows beyond the budget is dropped whole (counted, and
+pacing goes on from there). While it makes up, the simulation runs faster
+than F. A pause of the simulation is neither lag nor a drop.
+With a person driving the robot in the loop that shows as the robot running
+ahead, so use a small budget there, or `--lag-budget 0`, which never makes
+anything up. If simulated time goes back (a reset), pacing starts again
+from there, and a line says so.
 
 ## Two traps that cost real time
 
@@ -258,6 +400,14 @@ unchanged from `ranger_xarm_moveit_config`. It starts move_group ONLY:
 copies would put two publishers on `/robot_description` and two controller
 managers on the same joints.
 
+Its description differs from `control.launch.py`'s in one way only: `planning_margin` (default 5 mm) grows the fixed-structure collision boxes for planning. See the planning margin section in the `ranger_xarm_moveit_config` README.
+
+`drive_base` must match `control.launch.py`'s (and `sim.launch.py`'s in Gazebo).
+- With `drive_base:=true`, move_group gets the wheeled, unwelded description and the driven-base semantic description for a wheeled description (`ranger_xarm_mobile_base_wheels.srdf`: the shipped one plus a planar virtual joint `odom -> base_footprint`, plus the four wheel-against-body pairs whose contact was observed here). It plans in `odom`, with the base pose taken from wheel odometry's TF.
+- Left `false` beside a driven base, its planning frame `world` does not exist in TF.
+
+`obstacle_map:=true` (default `false`) adds the lidar obstacle map as `real_execution.launch.py` wires it: the trusted-volume filter (zones off) and `sensors_3d.yaml`, unchanged. `tools/smoke_test/obstacle_map.sh` checks it with the base driven.
+
 Only the controller map is local (`config/moveit_controllers_isaac.yaml`).
 The existing maps name the unprefixed `xarm6_traj_controller` that
 `fake_execution` spawns, and on hardware a `xarm_gripper` GripperCommand
@@ -310,7 +460,12 @@ of its steering modes: `linear.y` non-zero crabs with all four wheels
 parallel (`angular.z` ignored); a turn tighter than the minimum radius
 spins in place (`linear.x` ignored); anything else is dual Ackermann. With
 no command, or none for `cmd_timeout` (0.5 s), the wheels stop and the
-knuckles return to straight ahead. Drive it from a keyboard with
+knuckles return to straight ahead. An arc turns about the commanded radius,
+or about 0.542 m for a commanded radius from the minimum (0.4764 m) to
+0.542 m (the driver's steering clamp), as the
+driver does by default since its `arc_steering_inner_angle` became true;
+`arc_steering_inner_angle:=false` gives the driver's earlier arcs, which
+turn about the commanded radius plus half the track. Drive it from a keyboard with
 
 ```bash
 ros2 run teleop_twist_keyboard teleop_twist_keyboard   # ros-jazzy-teleop-twist-keyboard
@@ -405,9 +560,9 @@ and an empty list when it ends; each new contact is also logged as a
 warning. The first message of a contact can carry no point and 0 N (PhysX
 reports the pair a step before its contact data).
 
-Isaac hands them to the relay over a local socket named after the user and
-`ROS_DOMAIN_ID`, so several simulations can run on one machine. Start both
-with the same `ROS_DOMAIN_ID`, which ROS needs anyway.
+It goes through UDP (`--contacts-port` and `control.launch.py contacts_port:=`,
+both 47811 by default; see "On a machine shared with other people") rather than
+from an rclpy of its own inside Isaac's process, beside the bridge's.
 
 ## Sensors
 
@@ -422,10 +577,23 @@ Topics and frames match what the REAL drivers publish, because
 Ouster OS0     /ouster/points                       os_lidar
                /ouster/imu                          os_imu
 RPLIDAR A1M8   /scan                                laser_frame
-RealSense      /camera/d435/color/image_raw         d435_color_optical_frame
-               /camera/d435/depth/image_rect_raw    d435_depth_optical_frame
-               /camera/d435/color/camera_info
+Gantry D455    /camera/gantry_d455/color/image_raw       gantry_d455_color_optical_frame
+               /camera/gantry_d455/depth/image_rect_raw  gantry_d455_depth_optical_frame
+               /camera/gantry_d455/color/camera_info
+Wrist D435     /camera/wrist_d435/color/image_raw        wrist_d435_color_optical_frame
+               /camera/wrist_d435/depth/image_rect_raw   wrist_d435_depth_optical_frame
+               /camera/wrist_d435/color/camera_info
 ```
+
+Each camera is a USD camera prim created as a child of its URDF link's prim
+(`gantry_d455_link`, `wrist_d435_link`; the importer keeps them because
+`merge_fixed_joints` is off), looking along the link's +X, with its own render
+product and 848x480 publishers. The wrist D435 link is a fixed child of the
+xArm flange link, so its camera rides the arm with joint 6; it exists only
+with `add_gripper:=true` (otherwise the bring-up logs that the link is missing
+and skips it). Intrinsics per model, same 20.955 mm horizontal aperture:
+D435 69 deg HFOV (focal 15.245 mm), D455 90 deg HFOV (focal
+`(aperture/2)/tan(45 deg)` = 10.4775 mm).
 
 **Export the large-SHM Fast DDS profile.** The 128 x 1024 Ouster cloud is
 2 - 3 MB, more than Fast DDS's default shared-memory segment, so it falls
@@ -439,12 +607,17 @@ export FASTRTPS_DEFAULT_PROFILES_FILE=$(ros2 pkg prefix ranger_xarm_bringup)/sha
 
 The sensor-internal frames are deliberately **not** in the URDF. On
 hardware they belong to the drivers, which publish them from the sensor's
-own metadata and calibration, and that split is why `d435_mount_link`
-exists in the description and nothing below it does. In Isaac,
+own metadata and calibration, and that split is why the `*_mount_link`
+frames exist in the description and nothing below them does. In Isaac,
 `control.launch.py` publishes them statically the way the drivers do:
 `os_sensor -> os_lidar` with the Ouster's OS-series offset (36.18 mm up,
-yawed 180 deg), and `d435_link` -> the two optical frames. Isaac's own
-transform tree names frames after prims, so it cannot supply them.
+yawed 180 deg), and `<camera>_link` -> the two optical frames of each
+camera (`gantry_d455`, and `wrist_d435` when the gripper is present). These
+static transforms are the only publishers of the optical frames: Isaac's own
+transform tree names frames after prims, so it cannot supply them, and the
+camera prims are deliberately left out of that tree (a camera on the moving
+wrist link would otherwise add a second publisher for a frame
+`robot_state_publisher` owns).
 
 The IMU reads `(0, 0, +9.810)` at rest. `readGravity` is on because a
 real accelerometer at rest reports gravity; with it off the published
@@ -484,11 +657,14 @@ blocks part of its rear view; returns at ~0.4 m behind it are the robot.
 
 ### Known simplifications
 
-- One render product feeds both colour and depth, so they are
-  pixel-identical and share the colour FOV (69 deg, verified 69.0 x 42.5
-  against the D435 spec). On hardware depth is wider at 87 deg and sits
-  a baseline away with its own intrinsics. Splitting them is two render
-  products and twice the GPU cost.
+- One render product per camera feeds both colour and depth, so they are
+  pixel-identical and share the colour FOV (D435 69 deg, previously
+  verified 69.0 x 42.5 against the spec; D455 90 deg, which at 848x480 is
+  58.6 vertical against the datasheet 65 of its 16:10 mode). On hardware
+  depth is wider on the D435 (87 deg) and sits a baseline away with its
+  own intrinsics. Splitting them is two more render products per camera
+  and twice the GPU cost. The D455 intrinsics are computed, not yet
+  verified in Isaac.
 - The Ouster mount offsets are the OS-series family defaults (lidar
   origin 36.18 mm above the sensor origin, yawed 180). A specific unit's
   values come from its own metadata JSON, which this workspace
