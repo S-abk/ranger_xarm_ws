@@ -29,6 +29,11 @@ This generates the wheeled USD into the log directory, so the one in
 `control.launch.py drive_base:=true`, and runs the `base` checks. Expect
 75-92 % here at a real-time factor of about 0.6.
 
+`tools/smoke_test/isaac_moveit.sh`, same setup, tests MoveIt on the welded
+arm: joint and tool-pose goals, the gripper, a path around a box and a goal
+inside it that has to be refused. The arm is judged by Isaac's own joint
+states. The box is in MoveIt's planning scene only, so no contact is tested.
+
 Exit status 0 means every check passed, 1 means a check failed, and 2 means
 the simulation never came up. One line per check is printed, and the launch
 logs' directory is printed at the end. Each script takes

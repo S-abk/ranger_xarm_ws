@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Check MoveIt against a running simulation of the arm.
+
+    moveit_probe.py [--joint-states /isaac_joint_states]
+
+Plans and executes through move_group's own action, as RViz does: joint
+goals, a tool pose, the gripper, a goal on the far side of a box, and a goal
+inside it, which has to be refused. The arm is judged by --joint-states,
+which defaults to what Isaac publishes itself, not by MoveIt's result alone.
+
+The box exists only in MoveIt's planning scene. It is placed on the direct
+path between the two arm poses and removed at the end.
+
+Prints one PASS/FAIL line per check; exits 0 only if every check passed.
+"""
+import argparse
+import math
+import sys
+import time
+
+import rclpy
+from rclpy.action import ActionClient
+from rclpy.node import Node
+from rclpy.parameter import Parameter
+from geometry_msgs.msg import Pose
+from moveit_msgs.action import MoveGroup
+from moveit_msgs.msg import (BoundingVolume, CollisionObject, Constraints, JointConstraint,
+                             MoveItErrorCodes, OrientationConstraint, PlanningScene,
+                             PositionConstraint)
+from moveit_msgs.srv import ApplyPlanningScene, GetPositionFK, GetStateValidity
+from sensor_msgs.msg import JointState
+from shape_msgs.msg import SolidPrimitive
+
+ARM = [f'xarm_joint{i}' for i in range(1, 7)]
+GRIPPER = ['xarm_drive_joint', 'xarm_left_finger_joint', 'xarm_left_inner_knuckle_joint',
+           'xarm_right_outer_knuckle_joint', 'xarm_right_finger_joint',
+           'xarm_right_inner_knuckle_joint']
+# Two poses apart by a turn of joint 1; half way between them is the box.
+POSE_A = [-0.6, -0.3, -0.7, 0.2, 0.8, 0.1]
+POSE_B = [0.6, -0.3, -0.7, 0.2, 0.8, 0.1]
+POSE_MID = [0.0] + POSE_B[1:]
+BASE, TOOL = 'base_link', 'xarm_link_tcp'
+OK = MoveItErrorCodes.SUCCESS
+
+ap = argparse.ArgumentParser()
+ap.add_argument('--joint-states', default='/isaac_joint_states')
+args = ap.parse_args()
+
+rclpy.init()
+node = Node('smoke_test_moveit_probe',
+            parameter_overrides=[Parameter('use_sim_time', value=True)])
+results, joints = [], {}
+node.create_subscription(JointState, args.joint_states,
+                         lambda m: joints.update(zip(m.name, m.position)), 10)
+
+
+def check(name, ok, detail=''):
+    results.append(bool(ok))
+    print(f"{'PASS' if ok else 'FAIL'}  {name}  {detail}", flush=True)
+
+
+def spin(seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        rclpy.spin_once(node, timeout_sec=0.05)
+
+
+def wait(future, timeout):
+    rclpy.spin_until_future_complete(node, future, timeout_sec=timeout)
+    return future.result() if future.done() else None
+
+
+def call(srv, name, request):
+    client = node.create_client(srv, name)
+    reply = wait(client.call_async(request), 10) if client.wait_for_service(timeout_sec=10) else None
+    if reply is None:
+        sys.exit(f'FAIL  no answer from {name}')
+    return reply
+
+
+def plan_and_execute(group, goal):
+    """(result, error code); the code is a string when there was no result."""
+    msg = MoveGroup.Goal()
+    msg.request.group_name = group
+    msg.request.goal_constraints = [goal]
+    msg.request.num_planning_attempts = 5
+    msg.request.allowed_planning_time = 5.0
+    msg.request.max_velocity_scaling_factor = 0.4
+    msg.request.max_acceleration_scaling_factor = 0.4
+    msg.request.start_state.is_diff = True
+    msg.planning_options.planning_scene_diff.is_diff = True
+    msg.planning_options.planning_scene_diff.robot_state.is_diff = True
+    handle = wait(move_group.send_goal_async(msg), 15)
+    if handle is None or not handle.accepted:
+        return None, 'goal not accepted'
+    reply = wait(handle.get_result_async(), 60)
+    if reply is None:
+        return None, 'no result in 60 s'
+    return reply.result, reply.result.error_code.val
+
+
+def joint_goal(targets):
+    return Constraints(joint_constraints=[
+        JointConstraint(joint_name=name, position=float(value), tolerance_above=0.005,
+                        tolerance_below=0.005, weight=1.0) for name, value in targets.items()])
+
+
+def pose_goal(pose):
+    centre = Pose(position=pose.position)
+    position = PositionConstraint(link_name=TOOL, weight=1.0)
+    position.header.frame_id = BASE
+    position.constraint_region = BoundingVolume(
+        primitives=[SolidPrimitive(type=SolidPrimitive.SPHERE, dimensions=[0.003])],
+        primitive_poses=[centre])
+    orientation = OrientationConstraint(
+        link_name=TOOL, orientation=pose.orientation, weight=1.0,
+        absolute_x_axis_tolerance=0.01, absolute_y_axis_tolerance=0.01,
+        absolute_z_axis_tolerance=0.01)
+    orientation.header.frame_id = BASE
+    return Constraints(position_constraints=[position], orientation_constraints=[orientation])
+
+
+def robot_state(request, positions):
+    state = {**joints, **dict(zip(ARM, positions))}
+    request.robot_state.joint_state.name = list(state)
+    request.robot_state.joint_state.position = [float(v) for v in state.values()]
+    return request
+
+
+def tool_pose(positions):
+    request = GetPositionFK.Request(fk_link_names=[TOOL])
+    request.header.frame_id = BASE
+    return call(GetPositionFK, '/compute_fk', robot_state(request, positions)).pose_stamped[0].pose
+
+
+def collides(positions):
+    request = robot_state(GetStateValidity.Request(group_name='xarm6'), positions)
+    return not call(GetStateValidity, '/check_state_validity', request).valid
+
+
+def set_box(pose, operation):
+    box = CollisionObject(id='smoke_test_box', operation=operation)
+    box.header.frame_id = BASE
+    box.primitives = [SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[0.12, 0.12, 0.25])]
+    box.primitive_poses = [Pose(position=pose.position)]
+    scene = PlanningScene(is_diff=True)
+    scene.robot_state.is_diff = True
+    scene.world.collision_objects = [box]
+    call(ApplyPlanningScene, '/apply_planning_scene', ApplyPlanningScene.Request(scene=scene))
+
+
+def arm_now():
+    return [joints[name] for name in ARM]
+
+
+def move_arm(name, target):
+    result, code = plan_and_execute('xarm6', joint_goal(dict(zip(ARM, target))))
+    spin(0.7)
+    error = max(abs(a - b) for a, b in zip(arm_now(), target))
+    check(name, code == OK and error < 0.02,
+          f'code {code}, worst joint error {math.degrees(error):.2f} deg')
+    return result
+
+
+move_group = ActionClient(node, MoveGroup, '/move_action')
+up = move_group.wait_for_server(timeout_sec=60)
+spin(2)
+missing = [name for name in ARM + GRIPPER if name not in joints]
+check('move_group up, arm and gripper reporting', up and not missing,
+      f'missing on {args.joint_states}: {missing}' if missing else '')
+if not up or missing:
+    sys.exit(1)
+
+move_arm('joint goal A', POSE_A)
+move_arm('joint goal B', POSE_B)
+
+target = tool_pose(POSE_B)
+target.position.x += 0.04
+target.position.z += 0.08
+_, code = plan_and_execute('xarm6', pose_goal(target))
+spin(0.7)
+reached = tool_pose(arm_now()).position
+error = math.dist((reached.x, reached.y, reached.z),
+                  (target.position.x, target.position.y, target.position.z))
+check('tool pose goal', code == OK and error < 0.01, f'code {code}, {1000 * error:.1f} mm off')
+
+for name, value in (('gripper closes', 0.6), ('gripper opens', 0.0)):
+    _, code = plan_and_execute('xarm_gripper', joint_goal({'xarm_drive_joint': value}))
+    spin(1.0)
+    fingers = [joints[j] for j in GRIPPER]
+    check(name, code == OK and max(abs(f - value) for f in fingers) < 0.03,
+          f'code {code}, joints ' + ' '.join(f'{f:.3f}' for f in fingers))
+
+move_arm('back to B', POSE_B)
+box_at = tool_pose(POSE_MID)
+set_box(box_at, CollisionObject.ADD)
+direct = [collides([b + (a - b) * k / 12 for a, b in zip(POSE_A, POSE_B)]) for k in range(13)]
+check('box is on the direct path', any(direct) and not direct[0] and not direct[-1],
+      f'{sum(direct)} of {len(direct)} points collide')
+
+result = move_arm('around the box to A', POSE_A)
+if result is not None:
+    path = result.planned_trajectory.joint_trajectory
+    order = [path.joint_names.index(j) for j in ARM] if path.points else []
+    hits = [collides([p.positions[i] for i in order]) for p in path.points]
+    check('that path is clear of it', hits and not any(hits), f'{sum(hits)} of {len(hits)} points collide')
+
+before = arm_now()
+_, code = plan_and_execute('xarm6', joint_goal(dict(zip(ARM, POSE_MID))))
+spin(1.0)
+moved = max(abs(a - b) for a, b in zip(arm_now(), before))
+check('goal inside the box refused', isinstance(code, int) and code != OK and moved < 0.01,
+      f'code {code}, arm moved {math.degrees(moved):.2f} deg')
+
+set_box(box_at, CollisionObject.REMOVE)
+move_arm('home', [0.0] * 6)
+
+node.destroy_node()
+rclpy.shutdown()
+print(f'{sum(results)}/{len(results)} passed', flush=True)
+sys.exit(0 if all(results) else 1)

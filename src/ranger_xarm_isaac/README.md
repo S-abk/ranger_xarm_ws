@@ -266,6 +266,8 @@ proxy forwarding to UFACTORY's native server. Neither exists here:
 applies the `xarm_` prefix, and the gripper is a plain trajectory
 controller because there is no UFACTORY driver to proxy to.
 
+`tools/smoke_test/isaac_moveit.sh` checks all of this on the welded arm.
+
 Plan and execute to a joint goal, read back from Isaac's articulation:
 
 ```
