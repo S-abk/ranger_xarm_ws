@@ -4,8 +4,7 @@
 # run probe.py with every check (drive, sensors, arm, MoveIt), shut it all down.
 #
 #   tools/smoke_test/isaac.sh
-#   ISAAC_ARGS="--gpu 1 --restrict-cuda --contacts-port domain" \
-#   CONTROL_ARGS="contacts_port:=domain" tools/smoke_test/isaac.sh
+#   ISAAC_ARGS="--gpu 1 --restrict-cuda" tools/smoke_test/isaac.sh
 #
 # ISAAC_ARGS go to isaac_bringup.py, CONTROL_ARGS to control.launch.py (both
 # empty by default), e.g. the settings for a machine shared with other people

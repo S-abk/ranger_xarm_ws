@@ -68,7 +68,7 @@ tunnel.
 Started as above, neither the converter nor the bring-up is confined to anything: Isaac Sim uses
 every GPU of the machine (unless told otherwise, SimulationApp turns
 multi-GPU on and puts physics on CUDA device 0), the stream takes its fixed
-ports, and the contacts go to UDP 47811. On a machine with several GPUs that
+ports. On a machine with several GPUs that
 other people use too, these settings keep it to your share. All of them are
 off by default; without them nothing changes.
 
@@ -87,8 +87,8 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 $ISAACSIM_PYTHON_EXE $P/lib/ranger_xarm_isaac/urdf_to_usd.py --gpu N --restrict-cuda \
     --force --output $USD use_wheels:=true fix_base_to_world:=false wheels_command_interface:=velocity
 $ISAACSIM_PYTHON_EXE $P/lib/ranger_xarm_isaac/isaac_bringup.py --headless --usd $USD \
-    --gpu N --restrict-cuda --contacts-port domain --real-time-factor 0.5
-ros2 launch ranger_xarm_isaac control.launch.py drive_base:=true contacts_port:=domain
+    --gpu N --restrict-cuda --real-time-factor 0.5
+ros2 launch ranger_xarm_isaac control.launch.py drive_base:=true
 ```
 
 The USD converter starts the simulator application too, so it takes the same
@@ -166,13 +166,14 @@ discovery to the network: Fast DDS keeps shared-memory files in `/dev/shm`
 that all accounts share (`ls -l /dev/shm | grep fastrtps`), which is one
 place to look, not an established cause.
 
-**The contacts port.** The contacts reach the relay over UDP on this
-machine, so two stacks on one machine need two ports. `--contacts-port domain`
-for the bring-up and `contacts_port:=domain` for `control.launch.py` both give
-47811 + `ROS_DOMAIN_ID` (domains 0 to 101; above that, give a number to
-both). With no `ROS_DOMAIN_ID` set, ROS uses domain 0, and `domain` gives
-47811, the same port as the default, which separates nothing. The relay
-exits with a message naming the port if it is taken.
+**The contact reports.** They reach the relay over a local socket named
+after your user and `ROS_DOMAIN_ID`, so stacks of different people, or of
+different domains, cannot receive each other's. Nothing needs setting. (They
+used to go to UDP 47811 for everyone, and a copy of this package from before
+that change still does.) `--contacts-port` for the bring-up and
+`contacts_port:=` for `control.launch.py`, the same for both, choose a UDP
+port instead: a number, or `domain` for 47811 + `ROS_DOMAIN_ID` (domains 0 to
+101). The relay exits with a message if the place is taken.
 
 **The stream.** It has no authentication: anyone who can reach its ports
 sees the viewport and can work the UI, and on a shared machine that
@@ -546,8 +547,8 @@ and an empty list when it ends; each new contact is also logged as a
 warning. The first message of a contact can carry no point and 0 N (PhysX
 reports the pair a step before its contact data).
 
-It goes through UDP (`--contacts-port` and `control.launch.py contacts_port:=`,
-both 47811 by default; see "On a machine shared with other people") because Isaac runs Python
+It goes through a local socket (see "The contact reports" under "On a machine
+shared with other people") because Isaac runs Python
 3.11 and the system's Jazzy rclpy is built for 3.12. The bridge's bundled
 rclpy aborts on the system's message libraries, and replacing them for the
 whole process would swap the bridge's Fast DDS too.

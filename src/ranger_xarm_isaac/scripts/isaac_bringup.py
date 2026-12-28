@@ -348,7 +348,7 @@ if not args.no_contacts:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import isaac_contacts
     contacts = isaac_contacts.ContactReporter(
-        stage.get_current_stage(), args.stage_path, port=shared.contacts_port)
+        stage.get_current_stage(), args.stage_path, shared.contacts_address)
 
 simulation_app.update()
 simulation_context.initialize_physics()
