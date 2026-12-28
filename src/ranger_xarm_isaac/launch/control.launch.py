@@ -45,18 +45,18 @@ def serialise(actions):
 
 
 def contacts_port(value):
-    """The relay's UDP port for contacts_port:=, by the same rule as
-    isaac_bringup.py's --contacts-port (isaac_settings.contacts_port): a
-    number as given, or "domain" for 47811 + ROS_DOMAIN_ID."""
+    """contacts_port:= as given, refused here if the relay would refuse it
+    (isaac_settings.contacts_address, the rule for --contacts-port too)."""
     path = os.path.join(get_package_prefix('ranger_xarm_isaac'), 'lib',
                         'ranger_xarm_isaac', 'isaac_settings.py')
     spec = importlib.util.spec_from_file_location('isaac_settings', path)
     settings = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(settings)
     try:
-        return settings.contacts_port(value, os.environ)
+        settings.contacts_address(value, os.environ)
     except settings.SettingsError as exc:
         raise RuntimeError(f'contacts_port:={value}: {exc}') from None
+    return value
 
 
 def launch_setup(context, *args, **kwargs):
@@ -66,7 +66,7 @@ def launch_setup(context, *args, **kwargs):
     drive_base = LaunchConfiguration('drive_base').perform(context).lower() in ('true', '1', 'yes')
     use_suspension = LaunchConfiguration('use_suspension').perform(context)
     odom_tf = LaunchConfiguration('odom_tf').perform(context).lower() in ('true', '1', 'yes')
-    contacts_udp_port = contacts_port(LaunchConfiguration('contacts_port').perform(context))
+    contacts_to = contacts_port(LaunchConfiguration('contacts_port').perform(context))
     arc_inner = LaunchConfiguration('arc_steering_inner_angle').perform(context).lower()
     if arc_inner not in ('true', 'false'):
         raise ValueError(f"arc_steering_inner_angle must be true or false, got {arc_inner}")
@@ -213,10 +213,11 @@ def launch_setup(context, *args, **kwargs):
     )
 
     # Collision ground truth from Isaac's PhysX contact reports, which
-    # isaac_bringup.py sends over UDP (see isaac_contacts.py).
+    # isaac_bringup.py sends over a local socket (see isaac_contacts.py).
     contact_relay = Node(
         package='ranger_xarm_isaac', executable='isaac_contact_relay.py',
-        output='screen', parameters=[{'use_sim_time': True, 'port': contacts_udp_port}],
+        output='screen', parameters=[{'use_sim_time': True,
+                                          'contacts_port': ParameterValue(contacts_to, value_type=str)}],
     )
 
     jsb = spawner('joint_state_broadcaster')
@@ -300,9 +301,11 @@ def generate_launch_description():
                                           'Two publishers on one edge is not '
                                           'reported as an error; TF simply '
                                           'returns whichever arrived last.'),
-        DeclareLaunchArgument('contacts_port', default_value='47811',
-                              description='UDP port of the collision ground truth from '
-                                          'isaac_bringup.py; must match its --contacts-port. '
+        DeclareLaunchArgument('contacts_port', default_value='private',
+                              description='Where the collision ground truth from '
+                                          'isaac_bringup.py arrives; must match its '
+                                          '--contacts-port. The default is a socket of your '
+                                          'user\'s and ROS_DOMAIN_ID\'s own. Or a UDP port; '
                                           '"domain": 47811 + ROS_DOMAIN_ID (domains 0-101; '
                                           '47811 with no domain set), for stacks side by '
                                           'side on one machine.'),

@@ -15,7 +15,7 @@ Isaac runs its own Python 3.11, and the system's Jazzy rclpy is built for
 3.12; the bridge's bundled rclpy only works if its libraries replace the
 system ones for the whole process, bridge included. So this does not
 publish itself: it sends one JSON datagram per step, while anything is
-touching, to a UDP port on localhost, and isaac_contact_relay.py (system
+touching, to a socket on this machine, and isaac_contact_relay.py (system
 ROS, started by control.launch.py) publishes it as /ground_truth/contacts.
 A datagram with an empty list marks the end of a contact.
 
@@ -26,18 +26,18 @@ A datagram with an empty list marks the end of a contact.
          "p": [x, y, z]}, ...]}
 """
 import json
-import socket
 
 from omni.physx import get_physx_simulation_interface
 from omni.physx.bindings._physx import ContactEventType
 from pxr import PhysicsSchemaTools, PhysxSchema, Usd, UsdPhysics
 
-from isaac_settings import CONTACTS_PORT_DEFAULT as DEFAULT_PORT  # --contacts-port
+from isaac_settings import contacts_socket, contacts_text
 GROUND = ('/groundPlane',)
 
 
 class ContactReporter:
-    def __init__(self, stage, robot_root, ground=GROUND, port=DEFAULT_PORT):
+    def __init__(self, stage, robot_root, address, ground=GROUND):
+        """address: isaac_settings.contacts_address()."""
         self.robot_root = robot_root.rstrip('/') + '/'
         self.ground = tuple(g.rstrip('/') for g in ground)
         self.bodies = []
@@ -47,12 +47,12 @@ class ContactReporter:
                 api.CreateThresholdAttr().Set(0.0)    # report every contact
                 self.bodies.append(str(prim.GetPath()))
         self.sim = get_physx_simulation_interface()
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.addr = ('127.0.0.1', port)
+        self.sock = contacts_socket(address)    # non-blocking: physics never waits for it
+        self.addr = address
         self.paths = {}          # PhysX int path -> str
         self.touching = False
         print(f'[contacts] reporting contacts of {len(self.bodies)} robot bodies '
-              f'(ignoring {", ".join(self.ground)}) to udp://127.0.0.1:{port}', flush=True)
+              f'(ignoring {", ".join(self.ground)}) to {contacts_text(address)}', flush=True)
 
     def _path(self, i):
         p = self.paths.get(i)
