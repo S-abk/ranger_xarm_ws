@@ -216,7 +216,7 @@ def launch_setup(context, *args, **kwargs):
     # isaac_bringup.py sends over a local socket (see isaac_contacts.py).
     contact_relay = Node(
         package='ranger_xarm_isaac', executable='isaac_contact_relay.py',
-        output='screen', parameters=[{'use_sim_time': True, 
+        output='screen', parameters=[{'use_sim_time': True,
                                           'contacts_port': ParameterValue(contacts_to, value_type=str)}],
     )
 
