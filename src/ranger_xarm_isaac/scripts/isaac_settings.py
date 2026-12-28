@@ -10,7 +10,7 @@ What it decides:
 - what to set before the simulator is imported, to keep it on one GPU
   (resolve -> Shared.environment) and what SimulationApp is given
   (launch_config);
-- the ports: the stream's, and the contact relay's (contacts_port);
+- the stream's ports, and where the contact reports go (contacts_address);
 - pacing to a fixed fraction of real time (Pacer);
 - the USD converter's command line and SimulationApp configuration, with
   the same GPU settings (build_converter_parser, resolve_gpu,
@@ -30,7 +30,11 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 PREFIX = '[ranger_xarm_isaac]'
 
-# The contact datagrams' UDP port (isaac_contacts.py -> isaac_contact_relay.py).
+# Where the contact datagrams go (isaac_contacts.py -> isaac_contact_relay.py).
+# By default a Unix socket of the user's and the ROS domain's own. It used to be
+# the UDP port below for everyone: with two stacks on one machine the second
+# relay could not start, and its simulator's contacts reached the first one.
+CONTACTS_DEFAULT = 'private'
 CONTACTS_PORT_DEFAULT = 47811
 # --contacts-port domain: CONTACTS_PORT_DEFAULT + ROS_DOMAIN_ID, for domains
 # up to this one. Above it the port would reach 47998, the stream's media
@@ -65,12 +69,12 @@ def _port(text):
 
 
 def _contacts_port(text):
-    if text == 'domain':
+    if text in ('private', 'domain'):
         return text
     try:
         return _port(text)
     except ValueError:
-        raise argparse.ArgumentTypeError(f'{text!r}: a port number or "domain"')
+        raise argparse.ArgumentTypeError(f'{text!r}: "private", "domain" or a port number')
 
 
 def _non_negative_int(text):
@@ -159,9 +163,11 @@ def build_parser(prog=None, add_help=True):
     ap.add_argument('--no-contacts', action='store_true',
                     help='do not report what the robot touches (isaac_contacts.py; '
                          'published as /ground_truth/contacts by isaac_contact_relay.py).')
-    ap.add_argument('--contacts-port', type=_contacts_port, default=CONTACTS_PORT_DEFAULT,
-                    help='UDP port the contacts go to on this machine; the relay '
-                         '(control.launch.py contacts_port:=) must use the same. "domain" gives '
+    ap.add_argument('--contacts-port', type=_contacts_port, default=CONTACTS_DEFAULT,
+                    help='where the contacts go on this machine; the relay '
+                         '(control.launch.py contacts_port:=) must use the same. The default, '
+                         '"private", is a socket named after the user and ROS_DOMAIN_ID, so '
+                         'stacks side by side do not share it. Or a UDP port; "domain" gives '
                          f'{CONTACTS_PORT_DEFAULT} + ROS_DOMAIN_ID (domains 0-{CONTACTS_DOMAIN_MAX}; '
                          f'{CONTACTS_PORT_DEFAULT} with no domain set), so stacks on different '
                          'domains do not share it.')
@@ -231,7 +237,7 @@ class Shared:
     restrict_cuda: bool = False
     environment: Dict[str, str] = field(default_factory=dict)
     config: Dict[str, object] = field(default_factory=dict)   # added to SimulationApp's
-    contacts_port: int = CONTACTS_PORT_DEFAULT
+    contacts_address: object = None        # see contacts_address()
     domain: Optional[str] = None
     stream_settings: Dict[str, object] = field(default_factory=dict)  # carb settings
     stream_ports_to_check: List[Tuple[int, str, str, str]] = field(default_factory=list)
@@ -244,7 +250,7 @@ def shared_settings_given(args):
             or args.physics_gpu is not None or args.real_time_factor is not None
             or args.lag_budget is not None or args.stream_port != STREAM_PORT_DEFAULT
             or args.stream_media_port != STREAM_MEDIA_PORT_DEFAULT
-            or args.contacts_port == 'domain')
+            or args.contacts_port != CONTACTS_DEFAULT)
 
 
 def contacts_port(value, environ):
@@ -277,6 +283,32 @@ def contacts_port(value, environ):
     return CONTACTS_PORT_DEFAULT + domain
 
 
+def contacts_address(value, environ):
+    """The socket address for a --contacts-port / contacts_port:= value: a
+    string (abstract Unix socket, no file) for "private", else (host, port)."""
+    if value != 'private':
+        return ('127.0.0.1', contacts_port(value, environ))
+    text = (environ.get('ROS_DOMAIN_ID') or '').strip() or '0'
+    try:
+        domain = int(text)
+    except ValueError:
+        raise SettingsError(f'contacts: ROS_DOMAIN_ID={text!r} is not a number')
+    return f'\0ranger_xarm_contacts/{os.getuid()}/{domain}'
+
+
+def contacts_socket(address):
+    """An unbound, non-blocking datagram socket for such an address."""
+    family = socket.AF_UNIX if isinstance(address, str) else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_DGRAM)
+    sock.setblocking(False)
+    return sock
+
+
+def contacts_text(address):
+    """The address as printed."""
+    return address[1:] if isinstance(address, str) else 'udp %s:%d' % address
+
+
 def resolve(args, environ):
     """Check the shared-machine settings and work out what they pass on.
 
@@ -294,7 +326,7 @@ def resolve(args, environ):
     if args.real_time_factor is not None:
         s.lag_budget = LAG_BUDGET_DEFAULT if args.lag_budget is None else args.lag_budget
 
-    s.contacts_port = contacts_port(args.contacts_port, environ)
+    s.contacts_address = contacts_address(args.contacts_port, environ)
 
     stream_given = (args.stream_port != STREAM_PORT_DEFAULT
                     or args.stream_media_port != STREAM_MEDIA_PORT_DEFAULT)
@@ -394,7 +426,7 @@ def confinement_line(args, shared):
     gpu = _gpu_text(shared)
     domain = f'ROS domain {shared.domain}' if shared.domain else 'ROS domain unset (0)'
     contacts = ('contacts off' if args.no_contacts
-                else f'contacts udp 127.0.0.1:{shared.contacts_port}')
+                else f'contacts {contacts_text(shared.contacts_address)}')
     if args.stream:
         stream = f'stream tcp {args.stream_port}, udp {args.stream_media_port}'
     else:

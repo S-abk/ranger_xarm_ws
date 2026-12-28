@@ -35,7 +35,7 @@ TODAYS_ARGUMENTS = [
     ('--scene', 'scene', None),
     ('--spawn', 'spawn', None),
     ('--no-contacts', 'no_contacts', False),
-    ('--contacts-port', 'contacts_port', 47811),
+    ('--contacts-port', 'contacts_port', 'private'),   # was UDP 47811
     ('--wheel-damping', 'wheel_damping', 0.0),
     ('--wheel-max-torque', 'wheel_max_torque', 22.0),
     ('--wheel-drive-type', 'wheel_drive_type', 'keep'),
@@ -108,7 +108,7 @@ def test_nothing_else_changes_without_new_settings(argv):
     assert shared.environment == {}
     assert shared.config == {}
     assert shared.real_time_factor is None and shared.lag_budget is None
-    assert shared.contacts_port == 47811
+    assert shared.contacts_address == f'\0ranger_xarm_contacts/{os.getuid()}/7'
 
 
 def test_default_stream_ports_and_line():
@@ -419,6 +419,37 @@ def test_contacts_port(value, environ, port):
 def test_contacts_port_refusals(value, environ, words):
     with pytest.raises(s.SettingsError, match=words):
         s.contacts_port(value, environ)
+
+
+def test_contacts_private_by_default_and_apart():
+    args, shared = parse(environ={'ROS_DOMAIN_ID': '7'})
+    mine = shared.contacts_address
+    assert mine == s.contacts_address('private', {'ROS_DOMAIN_ID': ' 7 '})
+    assert mine != s.contacts_address('private', {'ROS_DOMAIN_ID': '8'})
+    assert str(os.getuid()) in mine
+    assert s.contacts_address('private', {}) == s.contacts_address('private', {'ROS_DOMAIN_ID': '0'})
+    assert s.contacts_address('5000', {}) == ('127.0.0.1', 5000)
+    with pytest.raises(s.SettingsError, match='not a number'):
+        s.contacts_address('private', {'ROS_DOMAIN_ID': 'x'})
+
+
+@pytest.mark.parametrize('value', ['private', 'free port'])
+def test_contacts_socket_delivers_and_refuses_a_second_relay(value):
+    if value == 'free port':
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(('127.0.0.1', 0))
+            value = str(probe.getsockname()[1])
+    address = s.contacts_address(value, {'ROS_DOMAIN_ID': str(100000 + os.getpid())})
+    with s.contacts_socket(address) as relay, s.contacts_socket(address) as second, \
+            s.contacts_socket(address) as sender:
+        with pytest.raises(OSError):
+            sender.sendto(b'nobody', address) if isinstance(address, str) else second.recv(1)
+        relay.bind(address)
+        with pytest.raises(OSError):
+            second.bind(address)
+        sender.sendto(b'x', address)
+        relay.settimeout(2)
+        assert relay.recv(10) == b'x'
 
 
 def test_contacts_domain_never_reaches_the_stream_range():
