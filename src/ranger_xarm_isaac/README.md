@@ -648,14 +648,45 @@ That gives 1333 beams at 6 Hz of simulated time. Isaac 6.3 needs more than the
 profile's own keys to get there (`_single_emitter` in `isaac_sensors.py`): the
 beam count follows `patternFiringRateHz`, not `reportRateBaseHz`; the base
 asset fires 128 emitters at once; and a sensor `tickRate` of 6 Hz loses every
-third scan, so it is 0, which lets the lidar trigger itself.
+third scan, so it is 0, which lets the lidar trigger itself. The asset's
+`minDistBetweenEchosM` of 0.4 also dropped every return nearer than that; it is
+set to 0.01, so `/scan` reaches the profile's 0.15 m (narrow targets at 0.17,
+0.2, 0.3 and 0.5 m all read within 3 cm).
+
+**The OS0's own housing blocks its beams.** Every beam starts on the sensor's
+axis; the real sensor's start about 23 mm out, so its FOV clears its own
+body. From the axis, the drawn housing and the mesh inside NVIDIA's asset cut
+everything below about -29 deg and above +30 deg. `_configure_ouster` in
+`isaac_sensors.py` therefore lets beams pass whatever is nearer than 0.083 m
+(`rangeOffsetM` 0.033, on top of the 0.05 m the renderer ignores anyway,
+measured on 6.3.0) and, in the running stage only, pulls the corners under the
+drawn mount plate inside that distance. The limit is the gantry under the
+sensor, 0.084 m away: a larger offset would see through it. A change to the
+gantry or the Ouster's mount needs these numbers checked again.
+Starting on the axis still costs something: standing with the arm `centred`,
+about 4,400 beams of a cloud end on the gantry or arm where a beam from the
+real start would clear them and reach the scene. The real sensor does not have
+that shadow (mostly left, right and behind, up to a third of the beams below
+-40 deg).
+`horOffsetM` is no way out: it shifts a beam sideways, not outward, and the
+reported point leaves the shift out.
+
+**Near returns need two settings.** `nearRangeM` alone does nothing below
+0.4 m: `minDistBetweenEchosM`, 0.4 in NVIDIA's asset, drops those returns as
+well. Both are lowered, so the gantry and arm appear in `/ouster/points`;
+consumers must mask them. MoveIt's obstacle map (`obstacle_map:=true`) does, with
+its own self-filter: no cell on the robot, on the welded arm. The real sensor's
+minimum range is a setting (0, 0.3 or 0.5 m); 0 is assumed here. Read the
+unit's `min_range_threshold_cm`.
 
 **No-return is -1, not inf.** Below `range_min`, so consumers following
 the LaserScan contract discard it correctly, but anything testing
 `isinf()` will read it as a real measurement a metre behind the sensor.
 
 The A1M8 sits on the front deck, so the platform's own superstructure
-blocks part of its rear view; returns at ~0.4 m behind it are the robot.
+blocks part of its rear view; returns 0.17 to 0.4 m behind it (about 200 beams,
+more than 150 deg from straight ahead) are the robot, and consumers must mask
+them.
 
 ### Known simplifications
 
@@ -671,6 +702,7 @@ blocks part of its rear view; returns at ~0.4 m behind it are the robot.
   origin 36.18 mm above the sensor origin, yawed 180). A specific unit's
   values come from its own metadata JSON, which this workspace
   deliberately does not commit.
-- Isaac's OS0 profile is 0.5-75 m; the real OS0 is roughly 0.3-50 m.
+- Isaac's OS0 profile reaches 75 m; the real OS0 roughly 50 m. Its minimum
+  range is set to 0 here (see above).
 - Anything printed after `SimulationApp` starts can disappear into Kit's
   logging, so `urdf_to_usd.py`'s "wrote ..." may not show.

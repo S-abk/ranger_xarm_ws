@@ -49,7 +49,7 @@ import math
 
 import omni.kit.commands
 import omni.graph.core as og
-from pxr import Gf, Sdf, UsdGeom
+from pxr import Gf, Sdf, Usd, UsdGeom
 
 # Ouster OS-series: lidar frame is above the sensor origin and yawed 180.
 # NVIDIA's asset carries this offset itself, and control.launch.py publishes
@@ -59,6 +59,23 @@ OUSTER_LIDAR_Z = 0.03618
 # 10 Hz, 1024 azimuth steps, which is the platform's configuration.
 OUSTER_CONFIG = 'OS0'
 OUSTER_VARIANT = 'OS0_REV7_128ch10hz1024res'
+# The sensor's own housing. Isaac 6.3 starts every beam on the sensor's axis
+# and the real sensor about 23 mm out from it (Ouster drawing), so from the
+# axis the drawn housing and the mesh in NVIDIA's asset cut the beams below
+# -29 and above +30 deg. Everything nearer than rangeOffsetM + 0.05 m (the
+# second term is the renderer's own, measured on 6.3.0) lets a beam through,
+# unrecorded. That distance cannot exceed 0.084 m: the gantry under the sensor
+# starts there, and the real sensor sees it. The corners of the mount plate in
+# our CAD reach 0.092 m, so _trim_housing pulls them inside.
+OUSTER_BLIND_M = 0.083
+RTX_OWN_BLIND_M = 0.05
+OUSTER_HOUSING_M = 0.0825
+# The nearest range reported. The real OS0's is a setting (0, 0.3 or 0.5 m,
+# datasheet rev 7); 0 is assumed, so the gantry (0.1 to 0.25 m away) is seen.
+# Isaac also drops every return nearer than minDistBetweenEchosM (0.4 m in
+# NVIDIA's asset), whatever nearRangeM says.
+OUSTER_MIN_RANGE_M = 0.0
+ECHO_GAP_M = 0.01
 # There is no A1M8 among Isaac's lidars, so the A1M8 is built by taking a
 # genuine 2D prim and writing this platform's numbers onto it. See
 # _apply_profile for why it cannot simply be named.
@@ -123,6 +140,8 @@ def _single_emitter(prim, profile):
     - tickRate 0 lets the lidar trigger itself. The asset's 10 Hz gave 2 Hz,
       and even a matching 6 Hz tick lost every third scan.
     - Example_Rotary_2D fires 128 emitters at once, spread over +-3 degrees.
+    - Its minDistBetweenEchosM of 0.4 also drops every return nearer than
+      that, whatever nearRangeM says.
     """
     core = 'omni:sensor:Core:'
     scan = prim.GetAttribute(core + 'scanRateBaseHz').Get()
@@ -131,6 +150,7 @@ def _single_emitter(prim, profile):
                         (core + 'reportRateBaseHz', rate),
                         (core + 'numberOfEmitters', 1),
                         (core + 'numberOfChannels', 1),
+                        (core + 'minDistBetweenEchosM', ECHO_GAP_M),
                         ('omni:sensor:tickRate', 0.0)):
         prim.GetAttribute(name).Set(value)
     for attr in prim.GetAttributes():
@@ -183,6 +203,65 @@ def _apply_profile(prim, profile):
     print(f'[sensors]   profile: {", ".join(applied)}', flush=True)
 
 
+def _trim_housing(stage, mount_link, centre):
+    """Pull the drawn housing to within OUSTER_HOUSING_M of the lidar origin.
+
+    Only in this stage; the description's mesh is not changed. It moves the
+    corners under the mount plate by up to 1 cm. Returns the points moved.
+    """
+    link = _find_link(stage, mount_link)
+    if link is None:
+        raise RuntimeError(f'[sensors] no prim for link {mount_link}')
+    meshes = [p for p in Usd.PrimRange(stage.GetPrimAtPath(link),
+                                       Usd.TraverseInstanceProxies())
+              if p.IsA(UsdGeom.Mesh)
+              # the lidar, its asset and child links have their own rules
+              and 'os_sensor' not in str(p.GetPath())]
+    if not meshes:
+        raise RuntimeError(f'[sensors] no housing mesh under {link}')
+    moved = 0
+    for prim in meshes:
+        path = prim.GetPath()
+        if prim.IsInstanceProxy():
+            root = prim
+            while root.IsInstanceProxy():
+                root = root.GetParent()
+            root.SetInstanceable(False)
+        mesh = UsdGeom.Mesh(stage.GetPrimAtPath(path))
+        to_world = UsdGeom.XformCache().GetLocalToWorldTransform(mesh.GetPrim())
+        to_mesh = to_world.GetInverse()
+        points = []
+        for point in mesh.GetPointsAttr().Get():
+            off = to_world.Transform(Gf.Vec3d(point)) - centre
+            r = off.GetLength()
+            if r > OUSTER_HOUSING_M:
+                new = centre + off * (OUSTER_HOUSING_M / r)
+                point = Gf.Vec3f(to_mesh.Transform(new))
+                moved += 1
+            points.append(point)
+        mesh.GetPointsAttr().Set(points)
+    return moved
+
+
+def _configure_ouster(stage, sensor_path):
+    """Make the OS0 see past its own housing, and report near returns."""
+    prim = stage.GetPrimAtPath(sensor_path)
+    for name, value in (('rangeOffsetM', OUSTER_BLIND_M - RTX_OWN_BLIND_M),
+                        ('nearRangeM', OUSTER_MIN_RANGE_M),
+                        ('minDistBetweenEchosM', ECHO_GAP_M)):
+        attr = prim.GetAttribute(f'omni:sensor:Core:{name}')
+        if not attr:
+            # Silently doing without one would bring the blind cone back.
+            raise RuntimeError(f'[sensors] {sensor_path} has no {name}')
+        attr.Set(value)
+    centre = UsdGeom.XformCache().GetLocalToWorldTransform(prim)
+    moved = _trim_housing(stage, 'os0_mount_link',
+                          centre.ExtractTranslation())
+    print(f'[sensors] {sensor_path}: beams pass within {OUSTER_BLIND_M:g} m, '
+          f'{moved} housing points pulled inside, nearest return '
+          f'{OUSTER_MIN_RANGE_M:g} m', flush=True)
+
+
 def add_rtx_lidar(stage, link_name, child, config, translate=None, yaw_deg=0.0,
                   profile_json=None, variant=None):
     """Create an RTX lidar as a child of a URDF link's prim."""
@@ -200,6 +279,8 @@ def add_rtx_lidar(stage, link_name, child, config, translate=None, yaw_deg=0.0,
         orientation=Gf.Quatd(Gf.Rotation(Gf.Vec3d(0, 0, 1), yaw_deg).GetQuat()),
     )
     print(f'[sensors] {config} -> {prim.GetPath()}', flush=True)
+    if config == OUSTER_CONFIG:
+        _configure_ouster(stage, prim.GetPath())
     if profile_json:
         import json
         with open(profile_json) as f:
